@@ -115,6 +115,10 @@ Route::middleware(['auth:sanctum', 'inactivity'])->group(function (): void {
 
         // Reset Password Pengguna
         Route::post('/reset-password/{id}', [ResetPasswordController::class, 'reset']);
+        Route::post('/admin/pembimbing/{pembimbing}/reset-password', [ResetPasswordController::class, 'resetPembimbing'])
+            ->whereNumber('pembimbing');
+        Route::post('/admin/peserta-magang/{peserta}/reset-password', [ResetPasswordController::class, 'resetPesertaMagang'])
+            ->whereNumber('peserta');
 
         // Export Laporan
         Route::get('/admin/export/absensi/pdf', [ExportLaporanController::class, 'exportPdf']);
