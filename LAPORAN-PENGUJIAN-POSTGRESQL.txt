@@ -1,0 +1,36 @@
+﻿LAPORAN PENGUJIAN POSTGRESQL SIAMAG
+===================================
+
+Tanggal pengujian : 4 Desember 2026
+Lingkungan        : PostgreSQL khusus PHPUnit
+Database          : siamag_phpunit
+PostgreSQL        : 18.7 (3190d2f)
+PHP               : 8.5.12
+PHPUnit            : 12.5.43
+Konfigurasi        : phpunit.pgsql-isolated.xml
+
+HASIL PENGUJIAN
+---------------
+Test berhasil     : 13
+Assertions        : 111
+Failures          : 0
+Errors            : 0
+Status            : OK
+
+OUTPUT PHPUNIT
+--------------
+.............                                                     13 / 13 (100%)
+
+Time: 02:52.630, Memory: 64.00 MB
+
+OK (13 tests, 111 assertions)
+
+CATATAN
+-------
+- Koneksi PostgreSQL berhasil.
+- Database terverifikasi: siamag_phpunit.
+- Role terverifikasi: siamag_phpunit_runner.
+- Host langsung Neon (non-pooler).
+- SSL mode require.
+- PG_STAT_SSL bernilai FALSE, tetapi koneksi dengan sslmode=require berhasil.
+- Pengujian tidak ditujukan ke database Production siamagdb.
