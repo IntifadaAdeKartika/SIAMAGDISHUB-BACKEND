@@ -167,6 +167,25 @@ class AbsensiPayloadOptimizationTest extends TestCase
             ->assertJsonPath('data.per_page', 25);
     }
 
+    public function test_admin_absensi_date_filters_follow_jakarta_calendar_days(): void
+    {
+        $admin = Pengguna::create([
+            'username' => 'admin-jakarta-filter',
+            'nama_lengkap' => 'Admin Jakarta Filter',
+            'password' => 'password',
+            'role' => 'admin',
+            'status' => 'aktif',
+        ]);
+        $lastMinuteWib = $this->buatAbsensi('masuk', '2026-11-30 16:59:59');
+        $this->buatAbsensi('masuk', '2026-11-30 17:00:00');
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/backend-api/admin/absensi?tanggal_mulai=2026-11-30&tanggal_selesai=2026-11-30')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.data')
+            ->assertJsonPath('data.data.0.id', $lastMinuteWib->id);
+    }
+
     public function test_detail_absensi_menyajikan_foto_check_in_check_out_dan_paraf_lewat_url_bertanda_tangan(): void
     {
         $checkIn = $this->buatAbsensi('masuk', '2026-11-10 08:00:00', [
@@ -174,7 +193,7 @@ class AbsensiPayloadOptimizationTest extends TestCase
             'paraf_pembimbing' => $this->base64Gambar(20_000),
             'status_verifikasi' => 'approved',
         ]);
-        $this->buatAbsensi('keluar', '2026-11-10 17:00:00', [
+        $this->buatAbsensi('keluar', '2026-11-10 16:59:59', [
             'foto_selfie' => $this->base64Gambar(80_000),
         ]);
 
@@ -291,13 +310,23 @@ class AbsensiPayloadOptimizationTest extends TestCase
             ->assertJsonPath('data.data.0.id_peserta_magang', $pesertaLain->id);
     }
 
-    public function test_migrate_db_tidak_lagi_dapat_diakses_tanpa_login(): void
+    public function test_migration_http_endpoint_is_not_available_in_production(): void
     {
-        $this->getJson('/backend-api/migrate-db')->assertUnauthorized();
+        config(['app.env' => 'production']);
 
-        $this->actingAs($this->penggunaPeserta, 'sanctum')
+        $this->getJson('/backend-api/migrate-db')->assertNotFound();
+
+        $admin = Pengguna::create([
+            'username' => 'admin-migration-route',
+            'nama_lengkap' => 'Admin Migration Route',
+            'password' => 'password',
+            'role' => 'admin',
+            'status' => 'aktif',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
             ->getJson('/backend-api/migrate-db')
-            ->assertForbidden();
+            ->assertNotFound();
     }
 
     private function buatAbsensi(string $status, string $waktu, array $override = []): Absensi

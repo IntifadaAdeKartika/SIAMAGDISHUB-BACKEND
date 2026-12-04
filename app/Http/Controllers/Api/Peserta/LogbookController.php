@@ -13,14 +13,18 @@ use App\Models\PengajuanIzin;
 use App\Models\PesertaMagang;
 use App\Services\ActivityLogger;
 use App\Services\FileUploadService;
+use App\Services\PerpindahanUnitService;
+use App\Support\AbsensiDateRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class LogbookController extends Controller
 {
     public function __construct(
-        protected FileUploadService $fileService
+        protected FileUploadService $fileService,
+        protected PerpindahanUnitService $perpindahanService
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -49,6 +53,10 @@ class LogbookController extends Controller
             return response()->json(['success' => false, 'message' => 'Profil peserta tidak ditemukan.'], 404);
         }
 
+        if ($peserta->id_unit_kerja === null) {
+            return response()->json(['success' => false, 'message' => 'Unit kerja peserta belum ditetapkan.'], 422);
+        }
+
         $isDraft = $request->boolean('is_draft');
 
         // Logbook yang dikirim harus didasari absensi masuk yang disetujui atau izin approved pada tanggal kegiatan.
@@ -75,38 +83,52 @@ class LogbookController extends Controller
             }
         }
 
-        $logbook = Logbook::create([
-            'id_peserta_magang' => $peserta->id,
-            'id_absensi' => $request->id_absensi,
-            'tanggal' => $request->tanggal,
-            'jam_mulai' => $request->jam_mulai,
-            'jam_selesai' => $request->jam_selesai,
-            'kegiatan' => $request->kegiatan,
-            'foto_kegiatan' => $fotoKegiatanPath,
-            'status_verifikasi' => 'pending',
-            'is_draft' => $isDraft,
-        ]);
+        return DB::transaction(function () use ($request, $peserta, $isDraft, $fotoKegiatanPath): JsonResponse {
+            $peserta = PesertaMagang::query()
+                ->whereKey($peserta->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $this->perpindahanService->applyDueForParticipant($peserta);
+            $peserta->refresh();
 
-        ActivityLogger::log('CREATE_LOGBOOK', "Peserta mengisi logbook tanggal {$request->tanggal}");
-
-        if (! $logbook->is_draft) {
-            $idPenggunaPembimbing = $peserta->pembimbingLapangan()?->id_pengguna;
-
-            if ($idPenggunaPembimbing !== null) {
-                Notifikasi::create([
-                    'id_pengguna' => $idPenggunaPembimbing,
-                    'judul' => 'Logbook Baru',
-                    'pesan' => "Peserta {$request->user()->nama_lengkap} telah mengisi logbook untuk tanggal {$logbook->tanggal->toDateString()}. Mohon diverifikasi.",
-                    'tipe' => 'info',
-                ]);
+            if ($peserta->id_unit_kerja === null) {
+                return response()->json(['success' => false, 'message' => 'Unit kerja peserta belum ditetapkan.'], 422);
             }
-        }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Logbook harian berhasil disimpan.',
-            'data' => new LogbookResource($logbook),
-        ], 201);
+            $logbook = Logbook::create([
+                'id_peserta_magang' => $peserta->id,
+                'id_absensi' => $request->id_absensi,
+                'id_unit_kerja' => $peserta->id_unit_kerja,
+                'tanggal' => $request->tanggal,
+                'jam_mulai' => $request->jam_mulai,
+                'jam_selesai' => $request->jam_selesai,
+                'kegiatan' => $request->kegiatan,
+                'foto_kegiatan' => $fotoKegiatanPath,
+                'status_verifikasi' => 'pending',
+                'is_draft' => $isDraft,
+            ]);
+
+            ActivityLogger::log('CREATE_LOGBOOK', "Peserta mengisi logbook tanggal {$request->tanggal}");
+
+            if (! $logbook->is_draft) {
+                $idPenggunaPembimbing = $logbook->unitKerja?->pembimbingEfektif()?->id_pengguna;
+
+                if ($idPenggunaPembimbing !== null) {
+                    Notifikasi::create([
+                        'id_pengguna' => $idPenggunaPembimbing,
+                        'judul' => 'Logbook Baru',
+                        'pesan' => "Peserta {$request->user()->nama_lengkap} telah mengisi logbook untuk tanggal {$logbook->tanggal->toDateString()}. Mohon diverifikasi.",
+                        'tipe' => 'info',
+                    ]);
+                }
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Logbook harian berhasil disimpan.',
+                'data' => new LogbookResource($logbook),
+            ], 201);
+        });
     }
 
     public function show(Request $request, Logbook $logbook): JsonResponse
@@ -207,7 +229,7 @@ class LogbookController extends Controller
                 'riwayat_revisi' => $riwayat,
             ])->save();
 
-            $this->notifyPembimbingAboutRevision($logbook, $peserta, $request->user()->nama_lengkap);
+            $this->notifyPembimbingAboutRevision($logbook, $request->user()->nama_lengkap);
 
             ActivityLogger::log('KIRIM_REVISI_LOGBOOK', "Peserta mengirimkan revisi logbook ID: {$logbook->id}");
         }
@@ -239,8 +261,10 @@ class LogbookController extends Controller
             return null;
         }
 
+        [$dayStart, $nextDayStart] = AbsensiDateRange::forDate($tanggalKegiatan);
         $absensiMasuk = Absensi::where('id_peserta_magang', $peserta->id)
-            ->whereDate('tanggal_jam', $tanggalKegiatan)
+            ->where('tanggal_jam', '>=', $dayStart)
+            ->where('tanggal_jam', '<', $nextDayStart)
             ->where('status', 'masuk')
             ->where('status_verifikasi', 'approved')
             ->latest('tanggal_jam')
@@ -285,10 +309,9 @@ class LogbookController extends Controller
         return null;
     }
 
-    private function notifyPembimbingAboutRevision(Logbook $logbook, PesertaMagang $peserta, string $namaPeserta): void
+    private function notifyPembimbingAboutRevision(Logbook $logbook, string $namaPeserta): void
     {
-        $idPenggunaPembimbing = $logbook->verifikator?->id_pengguna
-            ?? $peserta->pembimbingLapangan()?->id_pengguna;
+        $idPenggunaPembimbing = $logbook->unitKerja?->pembimbingEfektif()?->id_pengguna;
 
         if ($idPenggunaPembimbing === null) {
             return;

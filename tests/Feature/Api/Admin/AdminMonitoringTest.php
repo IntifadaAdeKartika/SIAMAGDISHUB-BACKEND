@@ -150,6 +150,42 @@ class AdminMonitoringTest extends TestCase
         $this->assertNull($dataBelumLengkap['file_surat_balasan']);
     }
 
+    public function test_document_archive_applies_due_transfers_before_filtering_by_unit(): void
+    {
+        $this->travelTo('2026-11-16 12:00:00');
+        $admin = $this->createPengguna('admin', 'admin-due-document');
+        $unitAsal = UnitKerja::create([
+            'kode_unit' => 'DOCUMENT-DUE-SOURCE',
+            'nama_unit' => 'Document Due Source',
+            'tipe' => 'unit',
+            'status' => 'aktif',
+        ]);
+        $unitTujuan = UnitKerja::create([
+            'kode_unit' => 'DOCUMENT-DUE-TARGET',
+            'nama_unit' => 'Document Due Target',
+            'tipe' => 'unit',
+            'status' => 'aktif',
+        ]);
+        $peserta = $this->createPesertaMagang(['id_unit_kerja' => $unitAsal->id], 'peserta-due-document');
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/backend-api/admin/peserta-magang/{$peserta->id}/pindah-unit", [
+                'id_unit_kerja_tujuan' => $unitTujuan->id,
+                'tanggal_efektif' => '2026-11-17',
+                'alasan' => 'Perpindahan terjadwal.',
+            ])
+            ->assertCreated();
+
+        $this->travelTo('2026-11-16 17:00:00');
+        $this->getJson("/backend-api/admin/dokumen?id_unit_kerja={$unitTujuan->id}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.data')
+            ->assertJsonPath('data.data.0.id', $peserta->id)
+            ->assertJsonPath('data.data.0.id_unit_kerja', $unitTujuan->id);
+
+        $this->assertSame($unitTujuan->id, $peserta->fresh()->id_unit_kerja);
+    }
+
     public function test_admin_monitoring_includes_participant_and_verifying_supervisor_names(): void
     {
         $admin = $this->createPengguna('admin', 'Admin');

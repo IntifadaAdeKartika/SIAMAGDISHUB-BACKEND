@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Absensi;
+use App\Support\AbsensiDateRange;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -23,7 +24,9 @@ class ExportLaporanController extends Controller
         }
 
         if ($request->filled('tanggal_mulai') && $request->filled('tanggal_selesai')) {
-            $query->whereBetween('tanggal_jam', [$request->tanggal_mulai.' 00:00:00', $request->tanggal_selesai.' 23:59:59']);
+            [$start] = AbsensiDateRange::forDate($request->tanggal_mulai);
+            [, $end] = AbsensiDateRange::forDate($request->tanggal_selesai);
+            $query->where('tanggal_jam', '>=', $start)->where('tanggal_jam', '<', $end);
         }
 
         $absensi = $query->orderBy('tanggal_jam', 'desc')->get();
@@ -50,7 +53,9 @@ class ExportLaporanController extends Controller
         }
 
         if ($request->filled('tanggal_mulai') && $request->filled('tanggal_selesai')) {
-            $query->whereBetween('tanggal_jam', [$request->tanggal_mulai.' 00:00:00', $request->tanggal_selesai.' 23:59:59']);
+            [$start] = AbsensiDateRange::forDate($request->tanggal_mulai);
+            [, $end] = AbsensiDateRange::forDate($request->tanggal_selesai);
+            $query->where('tanggal_jam', '>=', $start)->where('tanggal_jam', '<', $end);
         }
 
         $absensi = $query->orderBy('tanggal_jam', 'desc')->get();

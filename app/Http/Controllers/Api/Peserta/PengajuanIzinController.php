@@ -7,14 +7,20 @@ use App\Http\Requests\Peserta\StorePengajuanIzinRequest;
 use App\Http\Resources\PengajuanIzinResource;
 use App\Models\Notifikasi;
 use App\Models\PengajuanIzin;
+use App\Models\PesertaMagang;
 use App\Services\ActivityLogger;
 use App\Services\FileUploadService;
+use App\Services\PerpindahanUnitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class PengajuanIzinController extends Controller
 {
-    public function __construct(protected FileUploadService $fileService) {}
+    public function __construct(
+        protected FileUploadService $fileService,
+        protected PerpindahanUnitService $perpindahanService
+    ) {}
 
     /**
      * Update an existing izin request.
@@ -43,6 +49,7 @@ class PengajuanIzinController extends Controller
             'tanggal_selesai' => 'required|date|after_or_equal:tanggal_mulai',
             'keterangan' => 'nullable|string',
             'file_surat' => 'nullable|file|max:5120', // 5 MB max
+            'id_unit_kerja' => 'prohibited',
         ]);
 
         // Jika ada file baru, hapus file lama dan upload yang baru
@@ -93,36 +100,54 @@ class PengajuanIzinController extends Controller
             return response()->json(['success' => false, 'message' => 'Profil peserta tidak ditemukan.'], 404);
         }
 
-        $filePath = $this->fileService->upload($request->file('file_surat'), 'izin/surat');
-
-        $izin = PengajuanIzin::create([
-            'id_peserta_magang' => $peserta->id,
-            'jenis' => $request->jenis,
-            'tanggal_mulai' => $request->tanggal_mulai,
-            'tanggal_selesai' => $request->tanggal_selesai,
-            'keterangan' => $request->keterangan,
-            'file_surat' => $filePath,
-            'status' => 'pending',
-        ]);
-
-        ActivityLogger::log('AJUKAN_IZIN', "Peserta mengajukan izin {$request->jenis} ({$request->tanggal_mulai} s/d {$request->tanggal_selesai})");
-
-        $idPenggunaPembimbing = $peserta->pembimbingLapangan()?->id_pengguna;
-
-        if ($idPenggunaPembimbing !== null) {
-            Notifikasi::create([
-                'id_pengguna' => $idPenggunaPembimbing,
-                'judul' => 'Pengajuan Izin Baru',
-                'pesan' => "Peserta {$request->user()->nama_lengkap} mengajukan {$izin->jenis} untuk tanggal {$izin->tanggal_mulai->toDateString()} s/d {$izin->tanggal_selesai->toDateString()}.",
-                'tipe' => 'warning',
-            ]);
+        if ($peserta->id_unit_kerja === null) {
+            return response()->json(['success' => false, 'message' => 'Unit kerja peserta belum ditetapkan.'], 422);
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Pengajuan izin berhasil dikirim dan menunggu persetujuan pembimbing.',
-            'data' => new PengajuanIzinResource($izin),
-        ], 201);
+        $filePath = $this->fileService->upload($request->file('file_surat'), 'izin/surat');
+
+        return DB::transaction(function () use ($request, $peserta, $filePath): JsonResponse {
+            $peserta = PesertaMagang::query()
+                ->whereKey($peserta->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $this->perpindahanService->applyDueForParticipant($peserta);
+            $peserta->refresh();
+
+            if ($peserta->id_unit_kerja === null) {
+                return response()->json(['success' => false, 'message' => 'Unit kerja peserta belum ditetapkan.'], 422);
+            }
+
+            $izin = PengajuanIzin::create([
+                'id_peserta_magang' => $peserta->id,
+                'id_unit_kerja' => $peserta->id_unit_kerja,
+                'jenis' => $request->jenis,
+                'tanggal_mulai' => $request->tanggal_mulai,
+                'tanggal_selesai' => $request->tanggal_selesai,
+                'keterangan' => $request->keterangan,
+                'file_surat' => $filePath,
+                'status' => 'pending',
+            ]);
+
+            ActivityLogger::log('AJUKAN_IZIN', "Peserta mengajukan izin {$request->jenis} ({$request->tanggal_mulai} s/d {$request->tanggal_selesai})");
+
+            $idPenggunaPembimbing = $izin->unitKerja?->pembimbingEfektif()?->id_pengguna;
+
+            if ($idPenggunaPembimbing !== null) {
+                Notifikasi::create([
+                    'id_pengguna' => $idPenggunaPembimbing,
+                    'judul' => 'Pengajuan Izin Baru',
+                    'pesan' => "Peserta {$request->user()->nama_lengkap} mengajukan {$izin->jenis} untuk tanggal {$izin->tanggal_mulai->toDateString()} s/d {$izin->tanggal_selesai->toDateString()}.",
+                    'tipe' => 'warning',
+                ]);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Pengajuan izin berhasil dikirim dan menunggu persetujuan pembimbing.',
+                'data' => new PengajuanIzinResource($izin),
+            ], 201);
+        });
     }
 
     /**

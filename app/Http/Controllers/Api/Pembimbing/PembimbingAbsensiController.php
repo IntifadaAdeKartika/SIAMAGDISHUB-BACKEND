@@ -11,6 +11,8 @@ use App\Models\Notifikasi;
 use App\Models\Pembimbing;
 use App\Services\AbsensiRevisionService;
 use App\Services\ActivityLogger;
+use App\Services\PembimbingUnitAccessService;
+use App\Support\AbsensiDateRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +21,8 @@ use Illuminate\Validation\ValidationException;
 class PembimbingAbsensiController extends Controller
 {
     public function __construct(
-        protected AbsensiRevisionService $revisionService
+        protected AbsensiRevisionService $revisionService,
+        protected PembimbingUnitAccessService $unitAccess
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -48,16 +51,18 @@ class PembimbingAbsensiController extends Controller
                 'unitKerja.pembimbing.pengguna',
                 'unitKerja.pembimbingByUnit.pengguna',
                 'verifikator.pengguna',
-            ])
-            ->where('id_unit_kerja', $pembimbing->id_unit_kerja)
-            ->whereHas('pesertaMagang', fn ($q) => $q->where('id_unit_kerja', $pembimbing->id_unit_kerja));
+            ]);
+
+        $this->unitAccess->scope($query, $pembimbing);
 
         if (! empty($validated['tanggal_mulai'])) {
-            $query->whereDate('tanggal_jam', '>=', $validated['tanggal_mulai']);
+            [$start] = AbsensiDateRange::forDate($validated['tanggal_mulai']);
+            $query->where('tanggal_jam', '>=', $start);
         }
 
         if (! empty($validated['tanggal_selesai'])) {
-            $query->whereDate('tanggal_jam', '<=', $validated['tanggal_selesai']);
+            [, $end] = AbsensiDateRange::forDate($validated['tanggal_selesai']);
+            $query->where('tanggal_jam', '<', $end);
         }
 
         if (! empty($validated['id_peserta_magang'])) {
@@ -132,7 +137,7 @@ class PembimbingAbsensiController extends Controller
             return $this->profilTidakDitemukan();
         }
 
-        if (! $this->dalamScope($absensi, $pembimbing)) {
+        if (! $this->dapatDiproses($absensi, $pembimbing)) {
             return $this->tidakDitemukan();
         }
 
@@ -149,7 +154,7 @@ class PembimbingAbsensiController extends Controller
         return DB::transaction(function () use ($request, $absensi, $pembimbing, $validated, $catatan): JsonResponse {
             $absensi = Absensi::query()->whereKey($absensi->getKey())->lockForUpdate()->firstOrFail();
 
-            if (! $this->dalamScope($absensi, $pembimbing)) {
+            if (! $this->dapatDiproses($absensi, $pembimbing)) {
                 return $this->tidakDitemukan();
             }
 
@@ -239,16 +244,17 @@ class PembimbingAbsensiController extends Controller
 
     private function pembimbingAktif(Request $request): ?Pembimbing
     {
-        $pembimbing = $request->user()?->pembimbing;
-
-        return $pembimbing && $pembimbing->id_unit_kerja !== null ? $pembimbing : null;
+        return $request->user()?->pembimbing;
     }
 
     private function dalamScope(Absensi $absensi, Pembimbing $pembimbing): bool
     {
-        return $absensi->pesertaMagang()
-            ->where('id_unit_kerja', $pembimbing->id_unit_kerja)
-            ->exists();
+        return $this->unitAccess->allowsRecord($absensi, $pembimbing);
+    }
+
+    private function dapatDiproses(Absensi $absensi, Pembimbing $pembimbing): bool
+    {
+        return $this->unitAccess->allowsRecordProcessing($absensi, $pembimbing);
     }
 
     private function profilTidakDitemukan(): JsonResponse

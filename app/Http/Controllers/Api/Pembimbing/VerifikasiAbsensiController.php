@@ -11,6 +11,7 @@ use App\Models\Pembimbing;
 use App\Services\AbsensiRevisionService;
 use App\Services\ActivityLogger;
 use App\Services\FileUploadService;
+use App\Services\PembimbingUnitAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,8 @@ class VerifikasiAbsensiController extends Controller
 {
     public function __construct(
         protected FileUploadService $fileService,
-        protected AbsensiRevisionService $revisionService
+        protected AbsensiRevisionService $revisionService,
+        protected PembimbingUnitAccessService $unitAccess
     ) {}
 
     /**
@@ -36,14 +38,7 @@ class VerifikasiAbsensiController extends Controller
             return response()->json(['success' => false, 'message' => 'Profil pembimbing tidak ditemukan.'], 404);
         }
 
-        // Validasi kepemilikan: Pembimbing hanya boleh memverifikasi
-        // absensi peserta yang berada di unit kerja miliknya.
-        if (
-            $pembimbing->id_unit_kerja === null
-            || ! $absensi->pesertaMagang()
-                ->where('id_unit_kerja', $pembimbing->id_unit_kerja)
-                ->exists()
-        ) {
+        if (! $this->unitAccess->allowsRecordProcessing($absensi, $pembimbing)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Absensi tidak ditemukan di unit kerja Anda.',
@@ -54,6 +49,13 @@ class VerifikasiAbsensiController extends Controller
 
         return DB::transaction(function () use ($request, $absensi, $pembimbing, $statusBaru): JsonResponse {
             $absensi = Absensi::query()->whereKey($absensi->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! $this->unitAccess->allowsRecordProcessing($absensi, $pembimbing)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Absensi tidak ditemukan di unit kerja Anda.',
+                ], 404);
+            }
 
             if ($absensi->status_verifikasi === 'approved') {
                 return response()->json([

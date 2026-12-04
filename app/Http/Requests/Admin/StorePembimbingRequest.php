@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Admin;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Carbon;
 
 class StorePembimbingRequest extends FormRequest
 {
@@ -22,7 +23,7 @@ class StorePembimbingRequest extends FormRequest
             'nip' => ['required', 'string', 'max:50', 'unique:pembimbing,nip'],
             'jabatan' => ['required', 'string', 'max:150'],
             'status_pembimbing' => ['nullable', 'string', 'max:50'],
-            'tanggal_mulai_tugas' => ['nullable', 'date'],
+            'tanggal_mulai_tugas' => ['nullable', 'date', 'after_or_equal:'.Carbon::now('Asia/Jakarta')->toDateString()],
             'tanggal_selesai_tugas' => ['nullable', 'date', 'after_or_equal:tanggal_mulai_tugas'],
         ];
     }

@@ -7,6 +7,7 @@ use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Resources\PenggunaResource;
 use App\Models\Pengguna;
 use App\Services\ActivityLogger;
+use App\Services\PerpindahanUnitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -16,7 +17,7 @@ class AuthController extends Controller
     /**
      * Login pengguna dan terbitkan Sanctum API Token.
      */
-    public function login(LoginRequest $request): JsonResponse
+    public function login(LoginRequest $request, PerpindahanUnitService $perpindahanService): JsonResponse
     {
         $pengguna = Pengguna::where('username', $request->username)->first();
 
@@ -32,6 +33,10 @@ class AuthController extends Controller
                 'success' => false,
                 'message' => 'Akun Anda dinonaktifkan. Silakan hubungi administrator.',
             ], 403);
+        }
+
+        if ($pengguna->isPesertaMagang() && $pengguna->pesertaMagang !== null) {
+            $perpindahanService->applyDueForParticipant($pengguna->pesertaMagang);
         }
 
         // Update waktu login terakhir
@@ -62,13 +67,18 @@ class AuthController extends Controller
         ]);
     }
 
-
     /**
      * Dapatkan data profil pengguna yang sedang login.
      */
-    public function me(Request $request): JsonResponse
+    public function me(Request $request, PerpindahanUnitService $perpindahanService): JsonResponse
     {
-        $user = $request->user()->load([
+        $user = $request->user();
+
+        if ($user->isPesertaMagang() && $user->pesertaMagang !== null) {
+            $perpindahanService->applyDueForParticipant($user->pesertaMagang);
+        }
+
+        $user->load([
             'pembimbing.unitKerja.pembimbing.pengguna',
             'pembimbing.unitKerja.pembimbingByUnit.pengguna',
             'pesertaMagang.unitKerja.pembimbing.pengguna',

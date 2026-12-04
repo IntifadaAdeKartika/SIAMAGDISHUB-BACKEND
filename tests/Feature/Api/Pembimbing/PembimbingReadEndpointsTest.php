@@ -48,6 +48,81 @@ class PembimbingReadEndpointsTest extends TestCase
             ->assertJsonCount(0, 'data.data.0.daftar_peserta_bimbingan');
     }
 
+    public function test_rekan_endpoint_reconciles_due_transfers_before_counting_active_participants(): void
+    {
+        $this->travelTo('2026-11-16 12:00:00');
+        $unitTujuan = $this->createUnit('UNIT-REKAN-DUE-TARGET');
+        $unitAsal = $this->createUnit('UNIT-REKAN-DUE-SOURCE');
+        $pembimbing = $this->createPembimbing($unitTujuan, 'pembimbing-rekan-due');
+        $peserta = $this->createParticipant($unitAsal, 'peserta-rekan-due');
+        $admin = Pengguna::create([
+            'username' => 'admin-rekan-due',
+            'nama_lengkap' => 'Admin Rekan Due',
+            'password' => 'password',
+            'role' => 'admin',
+            'status' => 'aktif',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/backend-api/admin/peserta-magang/{$peserta->id}/pindah-unit", [
+                'id_unit_kerja_tujuan' => $unitTujuan->id,
+                'tanggal_efektif' => '2026-11-17',
+                'alasan' => 'Perpindahan terjadwal.',
+            ])
+            ->assertCreated();
+
+        $this->travelTo('2026-11-16 17:00:00');
+        $this->actingAs($pembimbing->pengguna, 'sanctum')
+            ->getJson('/backend-api/pembimbing/rekan')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.total_bimbingan', 1)
+            ->assertJsonCount(1, 'data.data.0.daftar_peserta_bimbingan')
+            ->assertJsonPath('data.data.0.daftar_peserta_bimbingan.0.id', $peserta->id);
+
+        $this->assertSame($unitTujuan->id, $peserta->fresh()->id_unit_kerja);
+    }
+
+    public function test_document_access_reconciles_due_moves_before_checking_the_supervisors_unit(): void
+    {
+        Storage::fake('public');
+        config(['siamag.storage_disk' => 'public']);
+        $this->travelTo('2026-11-16 12:00:00');
+        $unitAsal = $this->createUnit('UNIT-DOCUMENT-DUE-SOURCE');
+        $unitTujuan = $this->createUnit('UNIT-DOCUMENT-DUE-TARGET');
+        $pembimbingAsal = $this->createPembimbing($unitAsal, 'pembimbing-document-due-source');
+        $pembimbingTujuan = $this->createPembimbing($unitTujuan, 'pembimbing-document-due-target');
+        $peserta = $this->createParticipant($unitAsal, 'peserta-document-due', [
+            'file_surat_permohonan' => 'dokumen/due-permohonan.pdf',
+        ]);
+        Storage::disk('public')->put('dokumen/due-permohonan.pdf', 'surat permohonan');
+        $admin = Pengguna::create([
+            'username' => 'admin-document-due',
+            'nama_lengkap' => 'Admin Document Due',
+            'password' => 'password',
+            'role' => 'admin',
+            'status' => 'aktif',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/backend-api/admin/peserta-magang/{$peserta->id}/pindah-unit", [
+                'id_unit_kerja_tujuan' => $unitTujuan->id,
+                'tanggal_efektif' => '2026-11-17',
+                'alasan' => 'Perpindahan terjadwal.',
+            ])
+            ->assertCreated();
+
+        $this->travelTo('2026-11-16 17:00:00');
+        $this->actingAs($pembimbingAsal->pengguna, 'sanctum')
+            ->get("/backend-api/download-surat-permohonan/{$peserta->id}")
+            ->assertNotFound();
+
+        $this->actingAs($pembimbingTujuan->pengguna, 'sanctum')
+            ->get("/backend-api/download-surat-permohonan/{$peserta->id}")
+            ->assertOk();
+
+        $this->assertSame($unitTujuan->id, $peserta->fresh()->id_unit_kerja);
+    }
+
     public function test_pembimbing_can_list_all_units_for_monitoring_filter(): void
     {
         $zetaUnit = $this->createUnit('UNIT-ZETA');
@@ -151,6 +226,7 @@ class PembimbingReadEndpointsTest extends TestCase
         ]);
         Logbook::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $unitKerja->id,
             'tanggal' => now()->subDay()->toDateString(),
             'jam_mulai' => '08:00:00',
             'jam_selesai' => '09:00:00',
@@ -159,6 +235,7 @@ class PembimbingReadEndpointsTest extends TestCase
         ]);
         $latestLogbook = Logbook::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $unitKerja->id,
             'tanggal' => now()->toDateString(),
             'jam_mulai' => '09:00:00',
             'jam_selesai' => '10:00:00',
@@ -170,6 +247,7 @@ class PembimbingReadEndpointsTest extends TestCase
         ]);
         Logbook::create([
             'id_peserta_magang' => $pendingParticipant->id,
+            'id_unit_kerja' => $unitKerja->id,
             'tanggal' => now()->toDateString(),
             'jam_mulai' => '08:00:00',
             'jam_selesai' => '09:00:00',
@@ -240,6 +318,7 @@ class PembimbingReadEndpointsTest extends TestCase
         ]);
         Logbook::create([
             'id_peserta_magang' => $presentParticipant->id,
+            'id_unit_kerja' => $unitKerja->id,
             'tanggal' => now()->toDateString(),
             'jam_mulai' => '09:00:00',
             'jam_selesai' => '10:00:00',
@@ -248,6 +327,7 @@ class PembimbingReadEndpointsTest extends TestCase
         ]);
         Logbook::create([
             'id_peserta_magang' => $absentParticipant->id,
+            'id_unit_kerja' => $unitKerja->id,
             'tanggal' => now()->subDay()->toDateString(),
             'jam_mulai' => '09:00:00',
             'jam_selesai' => '10:00:00',
@@ -285,10 +365,10 @@ class PembimbingReadEndpointsTest extends TestCase
         $ownParticipant = $this->createParticipant($ownUnit, 'peserta-own');
         $otherParticipant = $this->createParticipant($otherUnit, 'peserta-other');
         $morningAttendance = $this->createAbsensi($ownParticipant, $ownUnit, '2026-11-16 08:00:00');
-        $endOfDayAttendance = $this->createAbsensi($ownParticipant, $ownUnit, '2026-11-16 23:59:59');
+        $endOfDayAttendance = $this->createAbsensi($ownParticipant, $ownUnit, '2026-11-16 16:59:59');
         $this->createAbsensi($ownParticipant, $ownUnit, '2026-11-15 08:00:00');
         $this->createAbsensi($ownParticipant, $otherUnit, '2026-11-16 10:00:00');
-        $this->createAbsensi($otherParticipant, $ownUnit, '2026-11-16 11:00:00');
+        $this->createAbsensi($otherParticipant, $otherUnit, '2026-11-16 11:00:00');
 
         $this->actingAs($pembimbing->pengguna, 'sanctum')
             ->getJson('/backend-api/pembimbing/rekap-absensi?tanggal_mulai=2026-11-16&tanggal_selesai=2026-11-16')
@@ -310,7 +390,7 @@ class PembimbingReadEndpointsTest extends TestCase
         $ownParticipant = $this->createParticipant($ownUnit, 'peserta-own');
         $otherParticipant = $this->createParticipant($otherUnit, 'peserta-other');
         $ownAbsensi = $this->createAbsensi($ownParticipant, $ownUnit);
-        $this->createAbsensi($otherParticipant, $ownUnit);
+        $this->createAbsensi($otherParticipant, $otherUnit);
 
         $this->actingAs($pembimbing->pengguna, 'sanctum')
             ->getJson('/backend-api/pembimbing/rekap-absensi?unit_saya_saja=false&id_unit_kerja='.$otherUnit->id)

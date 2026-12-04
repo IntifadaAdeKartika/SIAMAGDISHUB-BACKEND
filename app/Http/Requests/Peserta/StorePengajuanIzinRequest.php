@@ -15,6 +15,7 @@ class StorePengajuanIzinRequest extends FormRequest
     {
         return [
             'jenis' => ['required', 'in:izin,sakit'],
+            'id_unit_kerja' => ['prohibited'],
             'tanggal_mulai' => ['required', 'date'],
             'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
             'keterangan' => ['required', 'string'],

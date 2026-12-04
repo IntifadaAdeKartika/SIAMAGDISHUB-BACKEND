@@ -26,7 +26,7 @@ class StorePesertaMagangRequest extends FormRequest
             'pembimbing_akademik' => ['nullable', 'string', 'max:255'],
             'nip_pembimbing_akademik' => ['nullable', 'string', 'max:50'],
             'no_hp_pembimbing_akademik' => ['nullable', 'string', 'max:20'],
-            'status_peserta' => ['nullable', 'in:aktif,selesai,keluar,pending'],
+            'status_peserta' => ['nullable', 'in:belum mulai,aktif,tidak aktif'],
             'tanggal_mulai' => ['required', 'date'],
             'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
         ];

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Admin\AdminPengajuanIzinController;
 use App\Http\Controllers\Api\Admin\ExportLaporanController;
 use App\Http\Controllers\Api\Admin\MonitoringDokumenController;
 use App\Http\Controllers\Api\Admin\PembimbingController;
+use App\Http\Controllers\Api\Admin\PenugasanPembimbingController;
 use App\Http\Controllers\Api\Admin\PesertaMagangController;
 use App\Http\Controllers\Api\Admin\ResetPasswordController;
 use App\Http\Controllers\Api\Admin\UnitKerjaController;
@@ -23,6 +24,7 @@ use App\Http\Controllers\Api\Pembimbing\MonitoringController;
 use App\Http\Controllers\Api\Pembimbing\PembimbingAbsensiController;
 use App\Http\Controllers\Api\Pembimbing\PembimbingLogbookController;
 use App\Http\Controllers\Api\Pembimbing\PembimbingPengajuanIzinController;
+use App\Http\Controllers\Api\Pembimbing\PengambilalihanPekerjaanController;
 use App\Http\Controllers\Api\Pembimbing\PesertaBimbinganController;
 use App\Http\Controllers\Api\Pembimbing\RekanPembimbingController;
 use App\Http\Controllers\Api\Pembimbing\VerifikasiAbsensiController;
@@ -32,7 +34,8 @@ use App\Http\Controllers\Api\Peserta\DokumenPesertaController;
 use App\Http\Controllers\Api\Peserta\LogbookController;
 use App\Http\Controllers\Api\Peserta\PengajuanIzinController;
 use App\Http\Controllers\Api\Peserta\RiwayatController;
-use Illuminate\Support\Facades\Artisan;
+use App\Http\Controllers\Api\ScheduledChangesController;
+use App\Http\Middleware\VerifyVercelCronSecret;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -46,6 +49,10 @@ use Illuminate\Support\Facades\Route;
 // A. AUTH & UMUM (Tanpa Middleware Auth)
 // ==========================================
 Route::post('/login', [AuthController::class, 'login']);
+
+Route::post('/internal/scheduled-changes', ScheduledChangesController::class)
+    ->middleware(VerifyVercelCronSecret::class)
+    ->name('internal.scheduled-changes');
 
 // Media absensi disajikan lewat URL bertanda tangan (dipakai tag <img>).
 Route::get('/absensi/{absensi}/media/selfie', [AbsensiMediaController::class, 'selfie'])
@@ -82,33 +89,21 @@ Route::middleware(['auth:sanctum', 'inactivity'])->group(function (): void {
         Route::get('/admin/pengajuan-izin', [AdminPengajuanIzinController::class, 'index']);
         Route::get('/admin/log-aktivitas', [AdminLogAktivitasController::class, 'index']);
 
-        // Maintenance database khusus admin (tanpa reset/fresh data).
-        Route::get('/migrate-db', function () {
-            try {
-                DB::statement('ALTER TABLE absensi ALTER COLUMN foto_selfie TYPE TEXT');
-                DB::statement('ALTER TABLE absensi ALTER COLUMN paraf_pembimbing TYPE TEXT');
-                DB::statement('ALTER TABLE logbook ALTER COLUMN foto_kegiatan TYPE TEXT');
-                DB::statement('ALTER TABLE logbook ALTER COLUMN paraf_pembimbing TYPE TEXT');
-                DB::statement('ALTER TABLE pengajuan_izin ALTER COLUMN file_surat TYPE TEXT');
-                DB::statement('ALTER TABLE peserta_magang ALTER COLUMN file_surat_permohonan TYPE TEXT');
-                DB::statement('ALTER TABLE peserta_magang ALTER COLUMN file_surat_balasan TYPE TEXT');
-
-                Artisan::call('migrate', ['--force' => true]);
-
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Kolom gambar dan paraf berhasil diubah ke TEXT di database Vercel!',
-                    'artisan' => Artisan::output(),
-                ]);
-            } catch (Throwable $e) {
-                return response()->json([
-                    'success' => false,
-                    'error' => $e->getMessage(),
-                ], 500);
-            }
-        });
-
         // CRUD Master Data
+        Route::get('/admin/peserta-magang/{peserta}/riwayat-unit', [PesertaMagangController::class, 'riwayatUnit'])
+            ->whereNumber('peserta');
+        Route::post('/admin/peserta-magang/{peserta}/pindah-unit', [PesertaMagangController::class, 'pindahUnit'])
+            ->whereNumber('peserta');
+        Route::post('/admin/peserta-magang/{peserta}/riwayat-unit/{riwayat}/cancel', [PesertaMagangController::class, 'batalkanPerpindahanUnit'])
+            ->whereNumber(['peserta', 'riwayat']);
+        Route::get('/admin/unit-kerja/{unitKerja}/calon-pembimbing', [PenugasanPembimbingController::class, 'candidates'])
+            ->whereNumber('unitKerja');
+        Route::get('/admin/unit-kerja/{unitKerja}/riwayat-pembimbing', [PenugasanPembimbingController::class, 'history'])
+            ->whereNumber('unitKerja');
+        Route::post('/admin/unit-kerja/{unitKerja}/ganti-pembimbing', [PenugasanPembimbingController::class, 'replace'])
+            ->whereNumber('unitKerja');
+        Route::post('/admin/unit-kerja/{unitKerja}/riwayat-pembimbing/{penugasan}/cancel', [PenugasanPembimbingController::class, 'cancel'])
+            ->whereNumber(['unitKerja', 'penugasan']);
         Route::apiResource('admin/peserta-magang', PesertaMagangController::class);
         Route::apiResource('admin/pembimbing', PembimbingController::class);
         Route::apiResource('admin/unit-kerja', UnitKerjaController::class);
@@ -173,6 +168,9 @@ Route::middleware(['auth:sanctum', 'inactivity'])->group(function (): void {
     // ==========================================
     Route::middleware('role:pembimbing')->group(function (): void {
         Route::get('/pembimbing/unit-kerja', [UnitKerjaController::class, 'listForFilter']);
+        Route::get('/pembimbing/pekerjaan-menunggu-ambil-alih', [PengambilalihanPekerjaanController::class, 'index']);
+        Route::post('/pembimbing/ambil-alih/{jenis}/{record}', [PengambilalihanPekerjaanController::class, 'store'])
+            ->whereNumber('record');
         Route::get('/pembimbing/rekan', [RekanPembimbingController::class, 'index']);
         Route::get('/pembimbing/peserta-bimbingan', [PesertaBimbinganController::class, 'index']);
         Route::get('/pembimbing/rekap-absensi', [MonitoringController::class, 'rekapAbsensi']);

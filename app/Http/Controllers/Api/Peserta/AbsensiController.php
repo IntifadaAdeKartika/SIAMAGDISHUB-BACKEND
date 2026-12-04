@@ -13,10 +13,11 @@ use App\Services\AbsensiRevisionService;
 use App\Services\ActivityLogger;
 use App\Services\FileUploadService;
 use App\Services\GeofencingService;
+use App\Services\PerpindahanUnitService;
+use App\Support\AbsensiDateRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -25,7 +26,8 @@ class AbsensiController extends Controller
     public function __construct(
         protected GeofencingService $geofencing,
         protected FileUploadService $fileService,
-        protected AbsensiRevisionService $revisionService
+        protected AbsensiRevisionService $revisionService,
+        protected PerpindahanUnitService $perpindahanService
     ) {}
 
     /**
@@ -63,12 +65,21 @@ class AbsensiController extends Controller
             }
 
             return DB::transaction(function () use ($request, $user, $peserta, $geoCheck): JsonResponse {
-                PesertaMagang::query()
+                $peserta = PesertaMagang::query()
                     ->whereKey($peserta->id)
                     ->lockForUpdate()
                     ->firstOrFail();
+                $this->perpindahanService->applyDueForParticipant($peserta);
+                $peserta->refresh();
 
-                $today = Carbon::today();
+                if ($peserta->id_unit_kerja === null) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Unit kerja peserta belum ditetapkan.',
+                    ], 422);
+                }
+
+                [$dayStart, $nextDayStart] = AbsensiDateRange::today();
 
                 if ($request->filled('id_absensi')) {
                     $existingCheckIn = Absensi::where('id_peserta_magang', $peserta->id)
@@ -102,7 +113,8 @@ class AbsensiController extends Controller
                     $existingCheckIn = $revisiAktif->first()
                         ?? Absensi::where('id_peserta_magang', $peserta->id)
                             ->where('status', 'masuk')
-                            ->whereDate('tanggal_jam', $today)
+                            ->where('tanggal_jam', '>=', $dayStart)
+                            ->where('tanggal_jam', '<', $nextDayStart)
                             ->lockForUpdate()
                             ->first();
                 }
@@ -121,7 +133,7 @@ class AbsensiController extends Controller
                         ]);
 
                         ActivityLogger::log('RECHECK_IN', "Peserta {$user->nama_lengkap} melakukan check-in ulang (resubmit #{$existingCheckIn->jumlah_resubmit}).");
-                        $this->notifyPembimbingCheckIn($peserta, $user->nama_lengkap);
+                        $this->notifyPembimbingCheckIn($existingCheckIn, $user->nama_lengkap);
 
                         return response()->json([
                             'success' => true,
@@ -194,14 +206,6 @@ class AbsensiController extends Controller
                 $fotoPath = $this->handleSelfieUpload($request->foto_selfie);
                 $lokasiFinal = $request->lokasi ?: $geoCheck['matched_office']['name'];
 
-                // Pastikan kolom foto_selfie & paraf_pembimbing bertipe TEXT di database
-                try {
-                    DB::statement('ALTER TABLE absensi ALTER COLUMN foto_selfie TYPE TEXT');
-                    DB::statement('ALTER TABLE absensi ALTER COLUMN paraf_pembimbing TYPE TEXT');
-                } catch (\Throwable) {
-                    // Abaikan jika sudah bertipe TEXT
-                }
-
                 $absensi = Absensi::create([
                     'id_peserta_magang' => $peserta->id,
                     'id_unit_kerja' => $peserta->id_unit_kerja,
@@ -216,7 +220,7 @@ class AbsensiController extends Controller
                 ]);
 
                 ActivityLogger::log('CHECK_IN', "Peserta {$user->nama_lengkap} melakukan check-in di {$geoCheck['matched_office']['name']} (jarak {$geoCheck['matched_office']['distance']}m)");
-                $this->notifyPembimbingCheckIn($peserta, $user->nama_lengkap);
+                $this->notifyPembimbingCheckIn($absensi, $user->nama_lengkap);
 
                 return response()->json([
                     'success' => true,
@@ -277,9 +281,12 @@ class AbsensiController extends Controller
         }
 
         return DB::transaction(function () use ($request, $user, $peserta, $geoCheck): JsonResponse {
-            PesertaMagang::query()->whereKey($peserta->id)->lockForUpdate()->firstOrFail();
+            $peserta = PesertaMagang::query()
+                ->whereKey($peserta->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            $today = Carbon::today();
+            [$dayStart, $nextDayStart] = AbsensiDateRange::today();
 
             if ($request->filled('id_absensi')) {
                 $existingCheckOut = Absensi::where('id_peserta_magang', $peserta->id)
@@ -313,7 +320,8 @@ class AbsensiController extends Controller
                 $existingCheckOut = $revisiAktif->first()
                     ?? Absensi::where('id_peserta_magang', $peserta->id)
                         ->where('status', 'keluar')
-                        ->whereDate('tanggal_jam', $today)
+                        ->where('tanggal_jam', '>=', $dayStart)
+                        ->where('tanggal_jam', '<', $nextDayStart)
                         ->lockForUpdate()
                         ->first();
             }
@@ -374,32 +382,34 @@ class AbsensiController extends Controller
                 ], 422);
             }
 
-            if (! $request->filled('id_absensi')) {
-                $hasCheckIn = Absensi::where('id_peserta_magang', $peserta->id)
-                    ->where('status', 'masuk')
-                    ->whereDate('tanggal_jam', $today)
-                    ->exists();
+            $checkIn = Absensi::where('id_peserta_magang', $peserta->id)
+                ->where('status', 'masuk')
+                ->where('tanggal_jam', '>=', $dayStart)
+                ->where('tanggal_jam', '<', $nextDayStart)
+                ->orderByDesc('tanggal_jam')
+                ->lockForUpdate()
+                ->first();
 
-                if (! $hasCheckIn) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Anda belum melakukan check-in hari ini. Tidak dapat melakukan check-out.',
-                    ], 422);
-                }
+            if (! $checkIn) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Anda belum melakukan check-in hari ini. Tidak dapat melakukan check-out.',
+                ], 422);
+            }
+
+            if ($checkIn->id_unit_kerja === null) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Snapshot unit kerja pada check-in tidak tersedia.',
+                ], 422);
             }
 
             $fotoPath = $this->handleSelfieUpload($request->foto_selfie);
             $lokasiFinal = $request->lokasi ?: $geoCheck['matched_office']['name'];
 
-            try {
-                DB::statement('ALTER TABLE absensi ALTER COLUMN foto_selfie TYPE TEXT');
-                DB::statement('ALTER TABLE absensi ALTER COLUMN paraf_pembimbing TYPE TEXT');
-            } catch (\Throwable) {
-            }
-
             $absensi = Absensi::create([
                 'id_peserta_magang' => $peserta->id,
-                'id_unit_kerja' => $peserta->id_unit_kerja,
+                'id_unit_kerja' => $checkIn->id_unit_kerja,
                 'tanggal_jam' => now(),
                 'foto_selfie' => $fotoPath,
                 'lokasi' => $lokasiFinal,
@@ -579,15 +589,17 @@ class AbsensiController extends Controller
             return response()->json(['success' => false, 'message' => 'Profil peserta tidak ditemukan.'], 404);
         }
 
-        $today = Carbon::today();
+        [$dayStart, $nextDayStart] = AbsensiDateRange::today();
         $checkIn = Absensi::where('id_peserta_magang', $peserta->id)
             ->where('status', 'masuk')
-            ->whereDate('tanggal_jam', $today)
+            ->where('tanggal_jam', '>=', $dayStart)
+            ->where('tanggal_jam', '<', $nextDayStart)
             ->first();
 
         $checkOut = Absensi::where('id_peserta_magang', $peserta->id)
             ->where('status', 'keluar')
-            ->whereDate('tanggal_jam', $today)
+            ->where('tanggal_jam', '>=', $dayStart)
+            ->where('tanggal_jam', '<', $nextDayStart)
             ->first();
 
         return response()->json([
@@ -613,9 +625,9 @@ class AbsensiController extends Controller
         return $this->fileService->uploadBase64((string) $foto, 'absensi/selfie');
     }
 
-    private function notifyPembimbingCheckIn(PesertaMagang $peserta, string $namaPeserta): void
+    private function notifyPembimbingCheckIn(Absensi $absensi, string $namaPeserta): void
     {
-        $idPenggunaPembimbing = $peserta->pembimbingLapangan()?->id_pengguna;
+        $idPenggunaPembimbing = $absensi->unitKerja?->pembimbingEfektif()?->id_pengguna;
 
         if ($idPenggunaPembimbing === null) {
             return;
@@ -632,9 +644,8 @@ class AbsensiController extends Controller
 
     private function notifyPembimbingPerbaikan(Absensi $absensi, string $namaPeserta): void
     {
-        $absensi->loadMissing(['verifikator', 'pesertaMagang']);
-        $idPenggunaPembimbing = $absensi->verifikator?->id_pengguna
-            ?? $absensi->pesertaMagang?->pembimbingLapangan()?->id_pengguna;
+        $absensi->loadMissing(['unitKerja.pembimbing.pengguna', 'unitKerja.pembimbingByUnit.pengguna']);
+        $idPenggunaPembimbing = $absensi->unitKerja?->pembimbingEfektif()?->id_pengguna;
 
         if ($idPenggunaPembimbing === null) {
             return;

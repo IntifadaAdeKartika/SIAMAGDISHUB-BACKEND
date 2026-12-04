@@ -7,6 +7,7 @@ use App\Http\Resources\PesertaMagangResource;
 use App\Models\PesertaMagang;
 use App\Services\ActivityLogger;
 use App\Services\FileUploadService;
+use App\Services\PerpindahanUnitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -20,8 +21,10 @@ class MonitoringDokumenController extends Controller
     /**
      * Tampilkan daftar monitoring dokumen seluruh peserta magang.
      */
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, PerpindahanUnitService $perpindahanService): JsonResponse
     {
+        $perpindahanService->applyDue();
+
         $query = PesertaMagang::with(['pengguna', 'unitKerja.pembimbing.pengguna', 'unitKerja.pembimbingByUnit.pengguna']);
 
         if ($request->filled('id_unit_kerja')) {

@@ -8,8 +8,10 @@ use App\Http\Requests\Admin\UpdatePembimbingRequest;
 use App\Http\Resources\PembimbingResource;
 use App\Models\Pembimbing;
 use App\Models\Pengguna;
+use App\Models\RiwayatPenugasanPembimbing;
 use App\Models\UnitKerja;
 use App\Services\ActivityLogger;
+use App\Services\PenugasanPembimbingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -46,11 +48,11 @@ class PembimbingController extends Controller
         ]);
     }
 
-    public function store(StorePembimbingRequest $request): JsonResponse
+    public function store(StorePembimbingRequest $request, PenugasanPembimbingService $penugasanService): JsonResponse
     {
         $validated = $request->validated();
 
-        $pembimbing = DB::transaction(function () use ($validated, $request) {
+        $pembimbing = DB::transaction(function () use ($validated, $request): Pembimbing {
             $pengguna = Pengguna::create([
                 'username' => $validated['username'],
                 'password' => Hash::make($validated['password']),
@@ -63,7 +65,7 @@ class PembimbingController extends Controller
 
             $pembimbing = Pembimbing::create([
                 'id_pengguna' => $pengguna->id,
-                'id_unit_kerja' => $validated['id_unit_kerja'],
+                'id_unit_kerja' => null,
                 'nip' => $validated['nip'],
                 'jabatan' => $validated['jabatan'],
                 'status_pembimbing' => $validated['status_pembimbing'] ?? 'aktif',
@@ -71,18 +73,19 @@ class PembimbingController extends Controller
                 'tanggal_selesai_tugas' => $validated['tanggal_selesai_tugas'] ?? null,
             ]);
 
-            // Sinkronisasi: tandai unit kerja ini memiliki pembimbing utama
-            // jika unit kerja belum memiliki pembimbing yang ditetapkan.
-            if (! empty($validated['id_unit_kerja'])) {
-                UnitKerja::where('id', $validated['id_unit_kerja'])
-                    ->whereNull('id_pembimbing')
-                    ->update(['id_pembimbing' => $pembimbing->id]);
-            }
+            $penugasanService->assignInitial(
+                UnitKerja::query()->findOrFail($validated['id_unit_kerja']),
+                $pembimbing,
+                [
+                    'tanggal_mulai_tugas' => $validated['tanggal_mulai_tugas'] ?? null,
+                    'tanggal_selesai_tugas' => $validated['tanggal_selesai_tugas'] ?? null,
+                ],
+                $request->user(),
+            );
+            ActivityLogger::log('CREATE_PEMBIMBING', "Admin menambahkan pembimbing: {$pembimbing->id}");
 
             return $pembimbing;
         });
-
-        ActivityLogger::log('CREATE_PEMBIMBING', "Admin menambahkan pembimbing: {$pembimbing->id}");
 
         return response()->json([
             'success' => true,
@@ -124,27 +127,7 @@ class PembimbingController extends Controller
 
             $pembimbingData = array_diff_key($validated, array_flip(['username', 'password', 'nama_lengkap', 'no_hp']));
             if (! empty($pembimbingData)) {
-                $oldUnitKerjaId = $pembimbing->id_unit_kerja;
                 $pembimbing->update($pembimbingData);
-
-                // Sinkronisasi unit_kerja.id_pembimbing saat unit kerja berubah.
-                if (array_key_exists('id_unit_kerja', $pembimbingData)) {
-                    $newUnitKerjaId = $pembimbing->id_unit_kerja;
-
-                    // Lepaskan dari unit lama jika pembimbing ini adalah pembimbing utamanya.
-                    if ($oldUnitKerjaId && $oldUnitKerjaId !== $newUnitKerjaId) {
-                        UnitKerja::where('id', $oldUnitKerjaId)
-                            ->where('id_pembimbing', $pembimbing->id)
-                            ->update(['id_pembimbing' => null]);
-                    }
-
-                    // Daftarkan ke unit baru jika belum ada pembimbing utama.
-                    if ($newUnitKerjaId) {
-                        UnitKerja::where('id', $newUnitKerjaId)
-                            ->whereNull('id_pembimbing')
-                            ->update(['id_pembimbing' => $pembimbing->id]);
-                    }
-                }
             }
         });
 
@@ -159,6 +142,13 @@ class PembimbingController extends Controller
 
     public function destroy(Pembimbing $pembimbing): JsonResponse
     {
+        if (RiwayatPenugasanPembimbing::query()->where('id_pembimbing', $pembimbing->id)->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pembimbing tidak dapat dihapus karena memiliki riwayat penugasan. Nonaktifkan akunnya atau gunakan proses penggantian.',
+            ], 422);
+        }
+
         $id = $pembimbing->id;
         $pengguna = $pembimbing->pengguna;
 

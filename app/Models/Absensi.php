@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use RuntimeException;
 
 class Absensi extends Model
 {
@@ -36,6 +37,15 @@ class Absensi extends Model
         'revisi_dikirim_pada',
         'riwayat_revisi',
     ];
+
+    protected static function booted(): void
+    {
+        static::updating(function (self $absensi): void {
+            if ($absensi->isDirty('id_unit_kerja')) {
+                throw new RuntimeException('Snapshot unit kerja pada absensi tidak dapat diubah.');
+            }
+        });
+    }
 
     protected function casts(): array
     {

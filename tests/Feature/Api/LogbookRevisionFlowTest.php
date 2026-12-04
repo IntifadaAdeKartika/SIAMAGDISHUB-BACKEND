@@ -417,6 +417,7 @@ class LogbookRevisionFlowTest extends TestCase
     {
         return PengajuanIzin::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'jenis' => 'izin',
             'tanggal_mulai' => $mulai,
             'tanggal_selesai' => $selesai,
@@ -456,6 +457,7 @@ class LogbookRevisionFlowTest extends TestCase
     {
         return Logbook::create(array_merge([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'tanggal' => '2026-11-19',
             'jam_mulai' => '08:00:00',
             'jam_selesai' => '09:00:00',

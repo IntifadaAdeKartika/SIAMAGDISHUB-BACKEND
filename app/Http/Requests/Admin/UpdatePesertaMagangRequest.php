@@ -21,7 +21,7 @@ class UpdatePesertaMagangRequest extends FormRequest
             'password' => ['nullable', 'string', 'min:6'],
             'nama_lengkap' => ['sometimes', 'string', 'max:255'],
             'no_hp' => ['nullable', 'string', 'max:20'],
-            'id_unit_kerja' => ['sometimes', 'exists:unit_kerja,id'],
+            'id_unit_kerja' => ['prohibited'],
             'jenis_peserta' => ['sometimes', 'in:siswa,mahasiswa'],
             'prodi_jurusan' => ['sometimes', 'string', 'max:255'],
             'asal_sekolah_kampus' => ['sometimes', 'string', 'max:255'],
@@ -29,7 +29,7 @@ class UpdatePesertaMagangRequest extends FormRequest
             'pembimbing_akademik' => ['nullable', 'string', 'max:255'],
             'nip_pembimbing_akademik' => ['nullable', 'string', 'max:50'],
             'no_hp_pembimbing_akademik' => ['nullable', 'string', 'max:20'],
-            'status_peserta' => ['sometimes', 'in:aktif,selesai,keluar,pending'],
+            'status_peserta' => ['sometimes', 'in:belum mulai,aktif,tidak aktif'],
             'tanggal_mulai' => ['sometimes', 'date'],
             'tanggal_selesai' => ['sometimes', 'date', 'after_or_equal:tanggal_mulai'],
         ];

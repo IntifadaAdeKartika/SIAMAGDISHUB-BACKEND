@@ -265,6 +265,7 @@ class NotificationEventsTest extends TestCase
     {
         return Logbook::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'tanggal' => $tanggal,
             'jam_mulai' => '08:00:00',
             'jam_selesai' => '09:00:00',
@@ -276,6 +277,7 @@ class NotificationEventsTest extends TestCase
     {
         return PengajuanIzin::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'jenis' => $jenis,
             'tanggal_mulai' => '2026-11-20',
             'tanggal_selesai' => '2026-11-21',

@@ -66,4 +66,10 @@ class Pembimbing extends Model
     {
         return $this->hasMany(PesertaMagang::class, 'id_unit_kerja', 'id_unit_kerja');
     }
+
+    public function riwayatPenugasan(): HasMany
+    {
+        return $this->hasMany(RiwayatPenugasanPembimbing::class, 'id_pembimbing')
+            ->orderByDesc('tanggal_mulai_tugas');
+    }
 }

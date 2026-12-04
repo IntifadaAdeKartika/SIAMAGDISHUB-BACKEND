@@ -15,6 +15,8 @@ class PengajuanIzinResource extends JsonResource
         return [
             'id' => $this->id,
             'id_peserta_magang' => $this->id_peserta_magang,
+            'id_unit_kerja' => $this->id_unit_kerja,
+            'unit_kerja' => $this->whenLoaded('unitKerja', fn () => $this->unitKerja ? new UnitKerjaResource($this->unitKerja) : null),
             'jenis' => $this->jenis,
             'tanggal_mulai' => $this->tanggal_mulai?->toDateString(),
             'tanggal_selesai' => $this->tanggal_selesai?->toDateString(),

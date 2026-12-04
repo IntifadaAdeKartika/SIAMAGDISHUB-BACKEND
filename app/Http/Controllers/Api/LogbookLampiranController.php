@@ -6,13 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Models\Logbook;
 use App\Models\Pengguna;
 use App\Services\FileUploadService;
+use App\Services\PembimbingUnitAccessService;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 class LogbookLampiranController extends Controller
 {
     public function __construct(
-        protected FileUploadService $fileService
+        protected FileUploadService $fileService,
+        protected PembimbingUnitAccessService $unitAccess
     ) {}
 
     /**
@@ -86,9 +88,7 @@ class LogbookLampiranController extends Controller
         if ($user->isPembimbing()) {
             $pembimbing = $user->pembimbing;
 
-            return $pembimbing !== null
-                && $pembimbing->id_unit_kerja !== null
-                && (int) $peserta->id_unit_kerja === (int) $pembimbing->id_unit_kerja;
+            return $pembimbing !== null && $this->unitAccess->allowsRecord($logbook, $pembimbing);
         }
 
         return false;

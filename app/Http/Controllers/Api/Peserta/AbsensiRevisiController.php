@@ -7,7 +7,6 @@ use App\Http\Resources\AbsensiDetailResource;
 use App\Http\Resources\AbsensiListResource;
 use App\Models\Absensi;
 use App\Models\Notifikasi;
-use App\Models\Pembimbing;
 use App\Services\AbsensiRevisionService;
 use App\Services\ActivityLogger;
 use Illuminate\Http\JsonResponse;
@@ -128,10 +127,7 @@ class AbsensiRevisiController extends Controller
 
     private function notifyPembimbing(Absensi $absensi, Collection $rows): void
     {
-        $pembimbingId = $rows->first()?->diverifikasi_oleh;
-        $pembimbing = $pembimbingId
-            ? Pembimbing::with('pengguna')->find($pembimbingId)
-            : $absensi->pesertaMagang?->pembimbingLapangan();
+        $pembimbing = $absensi->unitKerja?->pembimbingEfektif();
 
         $pembimbing?->loadMissing('pengguna');
 

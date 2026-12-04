@@ -7,6 +7,8 @@ use App\Http\Requests\Pembimbing\UploadSuratBalasanRequest;
 use App\Models\PesertaMagang;
 use App\Services\ActivityLogger;
 use App\Services\FileUploadService;
+use App\Services\PembimbingUnitAccessService;
+use App\Services\PerpindahanUnitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -14,7 +16,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class DokumenPembimbingController extends Controller
 {
     public function __construct(
-        protected FileUploadService $fileService
+        protected FileUploadService $fileService,
+        protected PembimbingUnitAccessService $unitAccess,
+        protected PerpindahanUnitService $perpindahanService
     ) {}
 
     /**
@@ -94,13 +98,17 @@ class DokumenPembimbingController extends Controller
     private function findPesertaBimbingan(Request $request, int $idPesertaMagang): PesertaMagang
     {
         $pembimbing = $request->user()->pembimbing;
+        $unitId = $pembimbing ? $this->unitAccess->unitId($pembimbing) : null;
 
-        if (! $pembimbing || ! $pembimbing->id_unit_kerja) {
+        if ($unitId === null) {
             abort(404, 'Profil atau unit kerja pembimbing tidak ditemukan.');
         }
 
+        $peserta = PesertaMagang::query()->findOrFail($idPesertaMagang);
+        $this->perpindahanService->applyDueForParticipant($peserta);
+
         return PesertaMagang::with('pengguna')
-            ->where('id_unit_kerja', $pembimbing->id_unit_kerja)
+            ->where('id_unit_kerja', $unitId)
             ->findOrFail($idPesertaMagang);
     }
 }

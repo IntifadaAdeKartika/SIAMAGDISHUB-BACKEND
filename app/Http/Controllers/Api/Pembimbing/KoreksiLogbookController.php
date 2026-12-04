@@ -12,14 +12,17 @@ use App\Models\Notifikasi;
 use App\Models\Pembimbing;
 use App\Services\ActivityLogger;
 use App\Services\FileUploadService;
+use App\Services\PembimbingUnitAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 
 class KoreksiLogbookController extends Controller
 {
     public function __construct(
-        protected FileUploadService $fileService
+        protected FileUploadService $fileService,
+        protected PembimbingUnitAccessService $unitAccess
     ) {}
 
     /**
@@ -43,11 +46,23 @@ class KoreksiLogbookController extends Controller
 
         $validated = $request->validated();
 
-        return match ($this->resolveAksi($validated)) {
-            'revisi' => $this->prosesPermintaanRevisi($request, $logbook, $pembimbing, $validated),
-            'tolak' => $this->prosesTolakFinal($request, $logbook, $pembimbing, $validated),
-            default => $this->prosesPersetujuan($request, $logbook, $pembimbing, $validated),
-        };
+        return DB::transaction(function () use ($request, $logbook, $pembimbing, $validated): JsonResponse {
+            $logbook = Logbook::query()->whereKey($logbook->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! $this->isInSupervisorScope($logbook, $pembimbing)) {
+                return response()->json(['success' => false, 'message' => 'Logbook tidak ditemukan di unit kerja Anda.'], 404);
+            }
+
+            if ($logbook->is_draft) {
+                return response()->json(['success' => false, 'message' => 'Logbook draft tidak dapat diproses Pembimbing.'], 422);
+            }
+
+            return match ($this->resolveAksi($validated)) {
+                'revisi' => $this->prosesPermintaanRevisi($request, $logbook, $pembimbing, $validated),
+                'tolak' => $this->prosesTolakFinal($request, $logbook, $pembimbing, $validated),
+                default => $this->prosesPersetujuan($request, $logbook, $pembimbing, $validated),
+            };
+        });
     }
 
     /**
@@ -65,7 +80,21 @@ class KoreksiLogbookController extends Controller
             return response()->json(['success' => false, 'message' => 'Logbook tidak ditemukan di unit kerja Anda.'], 404);
         }
 
-        return $this->prosesPermintaanRevisi($request, $logbook, $pembimbing, $request->validated());
+        $validated = $request->validated();
+
+        return DB::transaction(function () use ($request, $logbook, $pembimbing, $validated): JsonResponse {
+            $logbook = Logbook::query()->whereKey($logbook->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! $this->isInSupervisorScope($logbook, $pembimbing)) {
+                return response()->json(['success' => false, 'message' => 'Logbook tidak ditemukan di unit kerja Anda.'], 404);
+            }
+
+            if ($logbook->is_draft) {
+                return response()->json(['success' => false, 'message' => 'Logbook draft tidak dapat diproses Pembimbing.'], 422);
+            }
+
+            return $this->prosesPermintaanRevisi($request, $logbook, $pembimbing, $validated);
+        });
     }
 
     /**
@@ -83,7 +112,21 @@ class KoreksiLogbookController extends Controller
             return response()->json(['success' => false, 'message' => 'Logbook tidak ditemukan di unit kerja Anda.'], 404);
         }
 
-        return $this->prosesTolakFinal($request, $logbook, $pembimbing, $request->validated());
+        $validated = $request->validated();
+
+        return DB::transaction(function () use ($request, $logbook, $pembimbing, $validated): JsonResponse {
+            $logbook = Logbook::query()->whereKey($logbook->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! $this->isInSupervisorScope($logbook, $pembimbing)) {
+                return response()->json(['success' => false, 'message' => 'Logbook tidak ditemukan di unit kerja Anda.'], 404);
+            }
+
+            if ($logbook->is_draft) {
+                return response()->json(['success' => false, 'message' => 'Logbook draft tidak dapat diproses Pembimbing.'], 422);
+            }
+
+            return $this->prosesTolakFinal($request, $logbook, $pembimbing, $validated);
+        });
     }
 
     /**
@@ -283,13 +326,7 @@ class KoreksiLogbookController extends Controller
 
     private function isInSupervisorScope(Logbook $logbook, Pembimbing $pembimbing): bool
     {
-        if ($pembimbing->id_unit_kerja === null) {
-            return false;
-        }
-
-        return $logbook->pesertaMagang()
-            ->where('id_unit_kerja', $pembimbing->id_unit_kerja)
-            ->exists();
+        return $this->unitAccess->allowsRecordProcessing($logbook, $pembimbing);
     }
 
     /**
@@ -363,6 +400,8 @@ class KoreksiLogbookController extends Controller
                 'pesertaMagang.pengguna',
                 'pesertaMagang.unitKerja.pembimbing.pengguna',
                 'pesertaMagang.unitKerja.pembimbingByUnit.pengguna',
+                'unitKerja.pembimbing.pengguna',
+                'unitKerja.pembimbingByUnit.pengguna',
                 'verifikator.pengguna',
             ])),
         ]);

@@ -22,12 +22,12 @@ class UpdatePembimbingRequest extends FormRequest
             'password' => ['nullable', 'string', 'min:6'],
             'nama_lengkap' => ['sometimes', 'string', 'max:255'],
             'no_hp' => ['nullable', 'string', 'max:20'],
-            'id_unit_kerja' => ['sometimes', 'exists:unit_kerja,id'],
+            'id_unit_kerja' => ['prohibited'],
             'nip' => ['sometimes', 'string', 'max:50', 'unique:pembimbing,nip,'.$idPembimbing],
             'jabatan' => ['sometimes', 'string', 'max:150'],
             'status_pembimbing' => ['nullable', 'string', 'max:50'],
-            'tanggal_mulai_tugas' => ['nullable', 'date'],
-            'tanggal_selesai_tugas' => ['nullable', 'date', 'after_or_equal:tanggal_mulai_tugas'],
+            'tanggal_mulai_tugas' => ['prohibited'],
+            'tanggal_selesai_tugas' => ['prohibited'],
         ];
     }
 }

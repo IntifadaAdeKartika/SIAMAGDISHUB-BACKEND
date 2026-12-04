@@ -87,6 +87,42 @@ class AdminDashboardTest extends TestCase
         $this->assertFalse($izinIds->contains($izinDitolak->id));
     }
 
+    public function test_dashboard_applies_due_transfers_before_serializing_the_participant_unit(): void
+    {
+        $this->travelTo('2026-11-16 12:00:00');
+        $admin = $this->createUser('dashboard-due-admin', 'admin');
+        $unitAsal = UnitKerja::create([
+            'kode_unit' => 'DASHBOARD-DUE-SOURCE',
+            'nama_unit' => 'Dashboard Due Source',
+            'tipe' => 'unit',
+            'status' => 'aktif',
+        ]);
+        $unitTujuan = UnitKerja::create([
+            'kode_unit' => 'DASHBOARD-DUE-TARGET',
+            'nama_unit' => 'Dashboard Due Target',
+            'tipe' => 'unit',
+            'status' => 'aktif',
+        ]);
+        $peserta = $this->createPeserta('dashboard-due-participant');
+        $peserta->update(['id_unit_kerja' => $unitAsal->id]);
+        $this->createIzin($peserta, '2026-11-17', '2026-11-17', 'pending');
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/backend-api/admin/peserta-magang/{$peserta->id}/pindah-unit", [
+                'id_unit_kerja_tujuan' => $unitTujuan->id,
+                'tanggal_efektif' => '2026-11-17',
+                'alasan' => 'Perpindahan terjadwal.',
+            ])
+            ->assertCreated();
+
+        $this->travelTo('2026-11-16 17:00:00');
+        $this->getJson('/backend-api/admin/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.izin_terbaru.0.peserta_magang.unit_kerja.id', $unitTujuan->id);
+
+        $this->assertSame($unitTujuan->id, $peserta->fresh()->id_unit_kerja);
+    }
+
     public function test_dashboard_requires_an_admin_user(): void
     {
         $this->getJson('/backend-api/admin/dashboard')->assertUnauthorized();

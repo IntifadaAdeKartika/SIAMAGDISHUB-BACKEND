@@ -103,6 +103,10 @@ class ResetPasswordPembimbingTest extends TestCase
 
     public function test_pembimbing_tanpa_relasi_pengguna_mengembalikan_pesan_jelas(): void
     {
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Pembuatan relasi yatim melalui PRAGMA hanya tersedia pada SQLite.');
+        }
+
         $admin = $this->createPengguna('admin', 'admin');
         $unitKerja = $this->createUnit();
 

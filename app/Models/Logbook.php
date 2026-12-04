@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use RuntimeException;
 
 class Logbook extends Model
 {
@@ -15,6 +16,7 @@ class Logbook extends Model
     protected $fillable = [
         'id_peserta_magang',
         'id_absensi',
+        'id_unit_kerja',
         'tanggal',
         'jam_mulai',
         'jam_selesai',
@@ -31,6 +33,15 @@ class Logbook extends Model
         'revisi_dikirim_pada',
         'riwayat_revisi',
     ];
+
+    protected static function booted(): void
+    {
+        static::updating(function (self $logbook): void {
+            if ($logbook->isDirty('id_unit_kerja')) {
+                throw new RuntimeException('Snapshot unit kerja pada logbook tidak dapat diubah.');
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -63,6 +74,11 @@ class Logbook extends Model
     public function pesertaMagang(): BelongsTo
     {
         return $this->belongsTo(PesertaMagang::class, 'id_peserta_magang');
+    }
+
+    public function unitKerja(): BelongsTo
+    {
+        return $this->belongsTo(UnitKerja::class, 'id_unit_kerja');
     }
 
     public function absensi(): BelongsTo

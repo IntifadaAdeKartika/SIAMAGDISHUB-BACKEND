@@ -72,19 +72,63 @@ class UnitKerja extends Model
      */
     public function pembimbingEfektif(): ?Pembimbing
     {
+        $tanggalHariIni = now('Asia/Jakarta')->toDateString();
+        $penugasan = $this->riwayatPenugasanPembimbing()
+            ->whereIn('status', ['active', 'scheduled'])
+            ->whereDate('tanggal_mulai_tugas', '<=', $tanggalHariIni)
+            ->where(fn ($query) => $query
+                ->whereNull('tanggal_selesai_tugas')
+                ->orWhereDate('tanggal_selesai_tugas', '>=', $tanggalHariIni))
+            ->with('pembimbing.pengguna')
+            ->latest('tanggal_mulai_tugas')
+            ->first();
+
+        if ($penugasan !== null) {
+            $pembimbing = $penugasan->pembimbing;
+
+            return $pembimbing?->status_pembimbing === 'aktif'
+                && $pembimbing->pengguna?->status === 'aktif'
+                ? $pembimbing
+                : null;
+        }
+
+        if ($this->riwayatPenugasanPembimbing()->exists()) {
+            return null;
+        }
+
         // 1. Jika relasi pembimbing utama sudah dimuat, gunakan jika ada; jika kosong, fallback ke cadangan
         if ($this->relationLoaded('pembimbing')) {
-            return $this->pembimbing ?? $this->pembimbingByUnit;
+            $pembimbing = $this->pembimbing ?? $this->pembimbingByUnit;
+
+            return $this->pembimbingBerlaku($pembimbing, $tanggalHariIni) ? $pembimbing : null;
         }
 
         // 2. Jika relasi pembimbing utama belum dimuat tetapi unit memiliki pembimbing utama (id_pembimbing terisi),
         // pembimbing utama tetap wajib diprioritaskan meskipun pembimbingByUnit sudah dimuat
         if (! empty($this->id_pembimbing)) {
-            return $this->pembimbing ?? $this->pembimbingByUnit;
+            $pembimbing = $this->pembimbing ?? $this->pembimbingByUnit;
+
+            return $this->pembimbingBerlaku($pembimbing, $tanggalHariIni) ? $pembimbing : null;
         }
 
         // 3. Unit tidak memiliki pembimbing utama (id_pembimbing null), langsung gunakan pembimbing cadangan
-        return $this->pembimbingByUnit;
+        return $this->pembimbingBerlaku($this->pembimbingByUnit, $tanggalHariIni)
+            ? $this->pembimbingByUnit
+            : null;
+    }
+
+    private function pembimbingBerlaku(?Pembimbing $pembimbing, string $date): bool
+    {
+        if ($pembimbing === null) {
+            return false;
+        }
+
+        $pembimbing->loadMissing('pengguna');
+
+        return $pembimbing->status_pembimbing === 'aktif'
+            && $pembimbing->pengguna?->status === 'aktif'
+            && ($pembimbing->tanggal_mulai_tugas === null || $pembimbing->tanggal_mulai_tugas->toDateString() <= $date)
+            && ($pembimbing->tanggal_selesai_tugas === null || $pembimbing->tanggal_selesai_tugas->toDateString() >= $date);
     }
 
     public function pesertaMagangList(): HasMany
@@ -95,5 +139,11 @@ class UnitKerja extends Model
     public function absensiList(): HasMany
     {
         return $this->hasMany(Absensi::class, 'id_unit_kerja');
+    }
+
+    public function riwayatPenugasanPembimbing(): HasMany
+    {
+        return $this->hasMany(RiwayatPenugasanPembimbing::class, 'id_unit_kerja')
+            ->orderBy('tanggal_mulai_tugas');
     }
 }

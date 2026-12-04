@@ -3,12 +3,16 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\PindahUnitPesertaMagangRequest;
 use App\Http\Requests\Admin\StorePesertaMagangRequest;
 use App\Http\Requests\Admin\UpdatePesertaMagangRequest;
 use App\Http\Resources\PesertaMagangResource;
+use App\Http\Resources\RiwayatUnitPesertaResource;
 use App\Models\Pengguna;
 use App\Models\PesertaMagang;
+use App\Models\RiwayatUnitPeserta;
 use App\Services\ActivityLogger;
+use App\Services\PerpindahanUnitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,8 +20,10 @@ use Illuminate\Support\Facades\Hash;
 
 class PesertaMagangController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, PerpindahanUnitService $perpindahanService): JsonResponse
     {
+        $perpindahanService->applyDue();
+
         $query = PesertaMagang::with([
             'pengguna',
             'unitKerja.pembimbing.pengguna',
@@ -98,17 +104,81 @@ class PesertaMagangController extends Controller
         ], 201);
     }
 
-    public function show(PesertaMagang $pesertaMagang): JsonResponse
-    {
+    public function show(
+        PesertaMagang $pesertaMagang,
+        PerpindahanUnitService $perpindahanService
+    ): JsonResponse {
+        $perpindahanService->applyDueForParticipant($pesertaMagang);
+
         return response()->json([
             'success' => true,
-            'data' => new PesertaMagangResource($pesertaMagang->load(['pengguna', 'unitKerja.pembimbing.pengguna', 'unitKerja.pembimbingByUnit.pengguna'])),
+            'data' => new PesertaMagangResource($pesertaMagang->fresh()->load(['pengguna', 'unitKerja.pembimbing.pengguna', 'unitKerja.pembimbingByUnit.pengguna'])),
         ]);
     }
 
-    public function update(UpdatePesertaMagangRequest $request, PesertaMagang $pesertaMagang): JsonResponse
+    public function riwayatUnit(PesertaMagang $peserta): JsonResponse
     {
+        $riwayat = $peserta->riwayatUnit()
+            ->with(['unitAsal', 'unitTujuan', 'pembuat', 'pembatal'])
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => RiwayatUnitPesertaResource::collection($riwayat),
+        ]);
+    }
+
+    public function pindahUnit(PindahUnitPesertaMagangRequest $request, PesertaMagang $peserta): JsonResponse
+    {
+        $riwayat = app(PerpindahanUnitService::class)->pindah($peserta, $request->validated(), $request->user());
+        $scheduled = $riwayat->status === 'scheduled';
+
+        return response()->json([
+            'success' => true,
+            'message' => $scheduled
+                ? 'Perpindahan unit peserta berhasil dijadwalkan.'
+                : 'Peserta magang berhasil dipindahkan unit.',
+            'data' => new PesertaMagangResource($peserta->fresh(['pengguna', 'unitKerja.pembimbing.pengguna', 'unitKerja.pembimbingByUnit.pengguna'])),
+            'riwayat' => new RiwayatUnitPesertaResource($riwayat->load([
+                'unitAsal',
+                'unitTujuan',
+                'pembuat',
+                'pembatal',
+                'pembimbingAsal.pengguna',
+                'pembimbingTujuan.pengguna',
+            ])),
+        ], 201);
+    }
+
+    public function batalkanPerpindahanUnit(Request $request, PesertaMagang $peserta, RiwayatUnitPeserta $riwayat): JsonResponse
+    {
+        if ((int) $riwayat->id_peserta_magang !== (int) $peserta->id) {
+            abort(404);
+        }
+
+        $data = $request->validate([
+            'alasan_pembatalan' => ['nullable', 'string', 'max:1000'],
+        ]);
+        $riwayat = app(PerpindahanUnitService::class)->cancel(
+            $riwayat,
+            $request->user(),
+            $data['alasan_pembatalan'] ?? null,
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Jadwal perpindahan unit berhasil dibatalkan.',
+            'data' => new RiwayatUnitPesertaResource($riwayat->load(['pembuat', 'pembatal'])),
+        ]);
+    }
+
+    public function update(
+        UpdatePesertaMagangRequest $request,
+        PesertaMagang $pesertaMagang,
+        PerpindahanUnitService $perpindahanService
+    ): JsonResponse {
         $validated = $request->validated();
+        $perpindahanService->applyDueForParticipant($pesertaMagang);
 
         DB::transaction(function () use ($validated, $pesertaMagang) {
             $penggunaData = [];
@@ -147,6 +217,13 @@ class PesertaMagangController extends Controller
 
     public function destroy(PesertaMagang $pesertaMagang): JsonResponse
     {
+        if ($pesertaMagang->riwayatUnit()->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Peserta magang tidak dapat dihapus karena masih memiliki riwayat perpindahan unit.',
+            ], 422);
+        }
+
         $id = $pesertaMagang->id;
         $pengguna = $pesertaMagang->pengguna;
 

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\AbsensiDateRange;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -51,6 +52,12 @@ class PesertaMagang extends Model
         return $this->belongsTo(UnitKerja::class, 'id_unit_kerja');
     }
 
+    public function riwayatUnit(): HasMany
+    {
+        return $this->hasMany(RiwayatUnitPeserta::class, 'id_peserta_magang')
+            ->orderBy('tanggal_efektif');
+    }
+
     /**
      * Alias relasi unit kerja (snake_case)
      */
@@ -85,7 +92,11 @@ class PesertaMagang extends Model
         return $this->hasOne(Absensi::class, 'id_peserta_magang')
             ->ofMany(
                 ['tanggal_jam' => 'max', 'id' => 'max'],
-                fn (Builder $query) => $query->whereDate('tanggal_jam', now()->toDateString()),
+                function (Builder $query): void {
+                    [$dayStart, $nextDayStart] = AbsensiDateRange::today();
+                    $query->where('tanggal_jam', '>=', $dayStart)
+                        ->where('tanggal_jam', '<', $nextDayStart);
+                },
             );
     }
 

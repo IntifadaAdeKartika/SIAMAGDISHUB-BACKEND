@@ -6,6 +6,7 @@ use App\Models\Absensi;
 use App\Models\Logbook;
 use App\Models\Pengguna;
 use App\Models\PesertaMagang;
+use App\Models\UnitKerja;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -44,6 +45,7 @@ class LogbookFotoKegiatanTest extends TestCase
 
         $logbook = Logbook::firstOrFail();
         $this->assertNotNull($logbook->foto_kegiatan);
+        $this->assertSame($peserta->id_unit_kerja, $logbook->id_unit_kerja);
         Storage::disk('public')->assertExists($logbook->foto_kegiatan);
 
         $expectedUrl = Storage::disk('public')->url($logbook->foto_kegiatan);
@@ -221,6 +223,7 @@ class LogbookFotoKegiatanTest extends TestCase
     {
         return Absensi::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'tanggal_jam' => now(),
             'foto_selfie' => 'absensi/selfie.jpg',
             'latitude' => -7.867828,
@@ -233,6 +236,12 @@ class LogbookFotoKegiatanTest extends TestCase
 
     private function createPeserta(string $username): PesertaMagang
     {
+        $unitKerja = UnitKerja::create([
+            'kode_unit' => strtoupper($username),
+            'nama_unit' => strtoupper($username),
+            'tipe' => 'unit',
+            'status' => 'aktif',
+        ]);
         $pengguna = Pengguna::create([
             'username' => $username,
             'nama_lengkap' => $username,
@@ -243,6 +252,7 @@ class LogbookFotoKegiatanTest extends TestCase
 
         return PesertaMagang::create([
             'id_pengguna' => $pengguna->id,
+            'id_unit_kerja' => $unitKerja->id,
             'jenis_peserta' => 'siswa',
             'prodi_jurusan' => 'Teknik Kendaraan',
             'asal_sekolah_kampus' => 'SMK Contoh',

@@ -231,22 +231,31 @@ class ScopedWriteTest extends TestCase
         $pembimbing = $this->createPembimbing($unitKerja, 'pembimbing-base64-signature');
         $peserta = $this->createPeserta($unitKerja, 'peserta-base64-signature');
         $logbook = $this->createLogbook($peserta);
+        $signature = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=';
 
         $response = $this->actingAs($pembimbing->pengguna, 'sanctum')
             ->putJson("/backend-api/koreksi-logbook/{$logbook->id}", [
                 'catatan_pembimbing' => 'Logbook disetujui.',
-                'paraf_digital' => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=',
+                'paraf_digital' => $signature,
             ])
             ->assertOk()
-            ->assertJsonPath('data.status_verifikasi', 'approved');
+            ->assertJsonPath('data.status_verifikasi', 'approved')
+            ->assertJsonPath('data.paraf_pembimbing', $signature)
+            ->assertJsonPath('data.paraf_pembimbing_url', $signature);
 
         $verifiedLogbook = $logbook->fresh();
         $this->assertNotNull($verifiedLogbook->paraf_pembimbing);
-        Storage::disk('public')->assertExists($verifiedLogbook->paraf_pembimbing);
-        $response->assertJsonPath(
-            'data.paraf_pembimbing',
-            Storage::disk('public')->url($verifiedLogbook->paraf_pembimbing),
-        );
+        $this->assertSame($signature, $verifiedLogbook->paraf_pembimbing);
+
+        $this->actingAs($pembimbing->pengguna, 'sanctum')
+            ->getJson('/backend-api/pembimbing/logbook')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.paraf_pembimbing_url', $signature);
+
+        $this->actingAs($peserta->pengguna, 'sanctum')
+            ->getJson('/backend-api/logbook')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.paraf_pembimbing_url', $signature);
     }
 
     public function test_logbook_correction_rejects_non_image_signature_upload(): void
@@ -362,6 +371,7 @@ class ScopedWriteTest extends TestCase
     {
         return Logbook::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'tanggal' => '2026-11-13',
             'jam_mulai' => '08:00:00',
             'jam_selesai' => '09:00:00',
@@ -373,6 +383,7 @@ class ScopedWriteTest extends TestCase
     {
         return PengajuanIzin::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'jenis' => 'izin',
             'tanggal_mulai' => '2026-11-13',
             'tanggal_selesai' => '2026-11-13',

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AbsensiListResource;
 use App\Models\Absensi;
+use App\Support\AbsensiDateRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -32,11 +33,13 @@ class AdminAbsensiController extends Controller
         ]);
 
         if (! empty($validated['tanggal_mulai'])) {
-            $query->whereDate('tanggal_jam', '>=', $validated['tanggal_mulai']);
+            [$start] = AbsensiDateRange::forDate($validated['tanggal_mulai']);
+            $query->where('tanggal_jam', '>=', $start);
         }
 
         if (! empty($validated['tanggal_selesai'])) {
-            $query->whereDate('tanggal_jam', '<=', $validated['tanggal_selesai']);
+            [, $end] = AbsensiDateRange::forDate($validated['tanggal_selesai']);
+            $query->where('tanggal_jam', '<', $end);
         }
 
         if (! empty($validated['id_peserta_magang'])) {

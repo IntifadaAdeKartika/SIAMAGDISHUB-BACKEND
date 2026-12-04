@@ -25,7 +25,7 @@ class PembimbingMonitoringTest extends TestCase
         $pesertaLain = $this->createPesertaMagang($unitKerja, 'peserta-lain', 'Peserta Lain');
         $pesertaUnitLain = $this->createPesertaMagang($unitKerjaLain, 'peserta-unit-lain', 'Peserta Unit Lain');
         $absensiTarget = $this->createAbsensi($peserta, '2026-11-12 08:00:00');
-        $absensiTargetEndOfDay = $this->createAbsensi($peserta, '2026-11-12 23:59:59');
+        $absensiTargetEndOfDay = $this->createAbsensi($peserta, '2026-11-12 16:59:59');
         $this->createAbsensi($peserta, '2026-11-10 08:00:00');
         $absensiPesertaLain = $this->createAbsensi($pesertaLain, '2026-11-12 09:00:00');
         $this->createAbsensi($pesertaUnitLain, '2026-11-12 08:00:00');
@@ -193,6 +193,7 @@ class PembimbingMonitoringTest extends TestCase
     ): Logbook {
         return Logbook::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'tanggal' => $tanggal,
             'jam_mulai' => '08:00:00',
             'jam_selesai' => '09:00:00',
@@ -218,6 +219,7 @@ class PembimbingMonitoringTest extends TestCase
     {
         return PengajuanIzin::create([
             'id_peserta_magang' => $peserta->id,
+            'id_unit_kerja' => $peserta->id_unit_kerja,
             'jenis' => 'izin',
             'tanggal_mulai' => '2026-11-12',
             'tanggal_selesai' => '2026-11-12',

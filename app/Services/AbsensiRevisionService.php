@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Absensi;
 use App\Models\Pembimbing;
+use App\Support\AbsensiDateRange;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -21,11 +22,22 @@ class AbsensiRevisionService
      */
     public function pasangan(Absensi $absensi, bool $lock = false): array
     {
-        $tanggal = Carbon::parse($absensi->tanggal_jam ?? Carbon::today())->toDateString();
+        $tanggal = $absensi->tanggal_jam?->copy()->timezone('Asia/Jakarta')->toDateString()
+            ?? AbsensiDateRange::todayDate();
+        [$dayStart, $nextDayStart] = AbsensiDateRange::forDate($tanggal);
+
+        if ($absensi->id_unit_kerja === null) {
+            return [
+                'check-in' => null,
+                'check-out' => null,
+            ];
+        }
 
         $query = Absensi::query()
             ->where('id_peserta_magang', $absensi->id_peserta_magang)
-            ->whereDate('tanggal_jam', $tanggal)
+            ->where('id_unit_kerja', $absensi->id_unit_kerja)
+            ->where('tanggal_jam', '>=', $dayStart)
+            ->where('tanggal_jam', '<', $nextDayStart)
             ->whereIn('status', ['masuk', 'keluar'])
             ->orderBy('id');
 

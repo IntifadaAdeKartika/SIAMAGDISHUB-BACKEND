@@ -5,13 +5,16 @@ namespace App\Http\Controllers\Api\Pembimbing;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PembimbingResource;
 use App\Models\Pembimbing;
+use App\Services\PerpindahanUnitService;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 
 class RekanPembimbingController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(PerpindahanUnitService $perpindahanService): JsonResponse
     {
+        $perpindahanService->applyDue();
+
         $pembimbingList = Pembimbing::with([
             'pengguna',
             'unitKerja.pembimbing.pengguna',

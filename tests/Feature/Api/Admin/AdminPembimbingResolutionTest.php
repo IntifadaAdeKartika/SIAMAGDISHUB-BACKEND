@@ -128,7 +128,7 @@ class AdminPembimbingResolutionTest extends TestCase
         $this->assertSame($pembimbingUtama->id, $efektif->id);
     }
 
-    public function test_admin_can_reassign_primary_supervisor_to_another_unit(): void
+    public function test_admin_cannot_reassign_primary_supervisor_through_unit_update(): void
     {
         $admin = $this->createPengguna('admin', 'Admin');
         $unitLama = $this->createUnit('UNIT-OLD', 'Unit Lama');
@@ -140,15 +140,15 @@ class AdminPembimbingResolutionTest extends TestCase
             ->putJson('/backend-api/admin/unit-kerja/'.$unitBaru->id, [
                 'id_pembimbing' => $pembimbing->id,
             ])
-            ->assertOk()
-            ->assertJsonPath('data.pembimbing.pengguna.nama_lengkap', 'Pembimbing Pindah');
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('id_pembimbing');
 
-        $this->assertDatabaseHas('unit_kerja', ['id' => $unitBaru->id, 'id_pembimbing' => $pembimbing->id]);
-        $this->assertDatabaseHas('unit_kerja', ['id' => $unitLama->id, 'id_pembimbing' => null]);
-        $this->assertDatabaseHas('pembimbing', ['id' => $pembimbing->id, 'id_unit_kerja' => $unitBaru->id]);
+        $this->assertDatabaseHas('unit_kerja', ['id' => $unitBaru->id, 'id_pembimbing' => null]);
+        $this->assertDatabaseHas('unit_kerja', ['id' => $unitLama->id, 'id_pembimbing' => $pembimbing->id]);
+        $this->assertDatabaseHas('pembimbing', ['id' => $pembimbing->id, 'id_unit_kerja' => $unitLama->id]);
     }
 
-    public function test_admin_moving_supervisor_keeps_unit_primary_column_in_sync(): void
+    public function test_admin_cannot_reassign_supervisor_through_profile_update(): void
     {
         $admin = $this->createPengguna('admin', 'Admin');
         $unitLama = $this->createUnit('UNIT-OLD', 'Unit Lama');
@@ -160,11 +160,12 @@ class AdminPembimbingResolutionTest extends TestCase
             ->putJson('/backend-api/admin/pembimbing/'.$pembimbing->id, [
                 'id_unit_kerja' => $unitBaru->id,
             ])
-            ->assertOk();
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('id_unit_kerja');
 
-        $this->assertDatabaseHas('unit_kerja', ['id' => $unitLama->id, 'id_pembimbing' => null]);
-        $this->assertDatabaseHas('unit_kerja', ['id' => $unitBaru->id, 'id_pembimbing' => $pembimbing->id]);
-        $this->assertDatabaseHas('pembimbing', ['id' => $pembimbing->id, 'id_unit_kerja' => $unitBaru->id]);
+        $this->assertDatabaseHas('unit_kerja', ['id' => $unitLama->id, 'id_pembimbing' => $pembimbing->id]);
+        $this->assertDatabaseHas('unit_kerja', ['id' => $unitBaru->id, 'id_pembimbing' => null]);
+        $this->assertDatabaseHas('pembimbing', ['id' => $pembimbing->id, 'id_unit_kerja' => $unitLama->id]);
     }
 
     private function createUnit(string $code, string $name): UnitKerja

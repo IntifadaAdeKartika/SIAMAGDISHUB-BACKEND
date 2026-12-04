@@ -8,23 +8,38 @@ use App\Models\Absensi;
 use App\Models\Pembimbing;
 use App\Models\PengajuanIzin;
 use App\Models\PesertaMagang;
+use App\Services\PerpindahanUnitService;
+use App\Support\AbsensiDateRange;
 use Illuminate\Http\JsonResponse;
 
 class AdminDashboardController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(PerpindahanUnitService $perpindahanService): JsonResponse
     {
-        $today = now()->toDateString();
+        $perpindahanService->applyDue();
+
+        $today = AbsensiDateRange::todayDate();
+        [$dayStart, $nextDayStart] = AbsensiDateRange::forDate($today);
         $izinTerbaru = PengajuanIzin::with([
             'pesertaMagang.pengguna',
             'pesertaMagang.unitKerja.pembimbing.pengguna',
             'pesertaMagang.unitKerja.pembimbingByUnit.pengguna',
         ])
+            ->where(function ($query) use ($today): void {
+                $query->whereIn('status', ['pending', 'approved'])
+                    ->whereDate('tanggal_selesai', '>=', $today)
+                    ->orWhere(function ($expiredPending) use ($today): void {
+                        $expiredPending
+                            ->where('status', 'pending')
+                            ->whereDate('tanggal_mulai', $today);
+                    });
+            })
             ->latest()
             ->limit(5)
             ->get();
         $detailAbsensiHariIni = Absensi::with(['pesertaMagang.pengguna', 'unitKerja'])
-            ->whereDate('tanggal_jam', $today)
+            ->where('tanggal_jam', '>=', $dayStart)
+            ->where('tanggal_jam', '<', $nextDayStart)
             ->latest('tanggal_jam')
             ->limit(10)
             ->get();
@@ -34,7 +49,9 @@ class AdminDashboardController extends Controller
             'data' => [
                 'jumlah_peserta' => PesertaMagang::count(),
                 'jumlah_pembimbing' => Pembimbing::count(),
-                'total_absensi_hari_ini' => Absensi::whereDate('tanggal_jam', $today)->count(),
+                'total_absensi_hari_ini' => Absensi::where('tanggal_jam', '>=', $dayStart)
+                    ->where('tanggal_jam', '<', $nextDayStart)
+                    ->count(),
                 'detail_absensi_hari_ini' => $detailAbsensiHariIni->map(fn (Absensi $absensi): array => [
                     'id' => $absensi->id,
                     'nama_peserta' => $absensi->pesertaMagang?->pengguna?->nama_lengkap,

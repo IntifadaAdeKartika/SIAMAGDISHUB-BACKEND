@@ -8,6 +8,8 @@ use App\Http\Resources\LogbookResource;
 use App\Models\Absensi;
 use App\Models\Logbook;
 use App\Models\Pembimbing;
+use App\Services\PembimbingUnitAccessService;
+use App\Support\AbsensiDateRange;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 class LaporanPembimbingController extends Controller
 {
+    public function __construct(
+        protected PembimbingUnitAccessService $unitAccess
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
         $filters = $request->validate([
@@ -37,7 +43,7 @@ class LaporanPembimbingController extends Controller
 
         $pembimbing = $request->user()->pembimbing;
 
-        if (! $pembimbing || ! $pembimbing->id_unit_kerja) {
+        if (! $pembimbing || $this->unitAccess->unitId($pembimbing) === null) {
             return response()->json([
                 'success' => false,
                 'message' => 'Profil atau unit kerja pembimbing tidak ditemukan.',
@@ -64,7 +70,7 @@ class LaporanPembimbingController extends Controller
             'verifikator.pengguna',
         ]);
 
-        $this->applyParticipantScope($query, $pembimbing, $filters);
+        $this->applyRecordScope($query, $pembimbing, $filters);
         $this->applyDateFilters($query, 'tanggal_jam', $filters);
 
         $perPage = min(25, max(1, (int) ($filters['per_page'] ?? 20)));
@@ -88,10 +94,12 @@ class LaporanPembimbingController extends Controller
             'pesertaMagang.pengguna',
             'pesertaMagang.unitKerja.pembimbing.pengguna',
             'pesertaMagang.unitKerja.pembimbingByUnit.pengguna',
+            'unitKerja.pembimbing.pengguna',
+            'unitKerja.pembimbingByUnit.pengguna',
             'verifikator.pengguna',
         ]);
 
-        $this->applyParticipantScope($query, $pembimbing, $filters);
+        $this->applyRecordScope($query, $pembimbing, $filters);
         $this->applyDateFilters($query, 'tanggal', $filters);
 
         $records = $query
@@ -109,15 +117,13 @@ class LaporanPembimbingController extends Controller
     /**
      * @param  array{peserta_id?: int|string, tanggal_mulai?: string, tanggal_selesai?: string, per_page?: int|string}  $filters
      */
-    private function applyParticipantScope(Builder $query, Pembimbing $pembimbing, array $filters): void
+    private function applyRecordScope(Builder $query, Pembimbing $pembimbing, array $filters): void
     {
-        $query->whereHas('pesertaMagang', function (Builder $participantQuery) use ($pembimbing, $filters): void {
-            $participantQuery->where('id_unit_kerja', $pembimbing->id_unit_kerja);
+        $this->unitAccess->scope($query, $pembimbing);
 
-            if (isset($filters['peserta_id'])) {
-                $participantQuery->whereKey($filters['peserta_id']);
-            }
-        });
+        if (isset($filters['peserta_id'])) {
+            $query->where('id_peserta_magang', $filters['peserta_id']);
+        }
     }
 
     /**
@@ -126,11 +132,21 @@ class LaporanPembimbingController extends Controller
     private function applyDateFilters(Builder $query, string $column, array $filters): void
     {
         if (isset($filters['tanggal_mulai'])) {
-            $query->whereDate($column, '>=', $filters['tanggal_mulai']);
+            if ($column === 'tanggal_jam') {
+                [$start] = AbsensiDateRange::forDate($filters['tanggal_mulai']);
+                $query->where($column, '>=', $start);
+            } else {
+                $query->whereDate($column, '>=', $filters['tanggal_mulai']);
+            }
         }
 
         if (isset($filters['tanggal_selesai'])) {
-            $query->whereDate($column, '<=', $filters['tanggal_selesai']);
+            if ($column === 'tanggal_jam') {
+                [, $end] = AbsensiDateRange::forDate($filters['tanggal_selesai']);
+                $query->where($column, '<', $end);
+            } else {
+                $query->whereDate($column, '<=', $filters['tanggal_selesai']);
+            }
         }
     }
 
