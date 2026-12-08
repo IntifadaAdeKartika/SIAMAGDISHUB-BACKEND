@@ -273,11 +273,23 @@ class PerpindahanUnitSchemaTest extends TestCase
 
     public function test_migration_status_peserta_mengonversi_menunggu_tanpa_mengubah_status_lain(): void
     {
-        Schema::table('peserta_magang', function (Blueprint $table): void {
-            $table->enum('status_peserta', ['aktif', 'selesai', 'keluar', 'menunggu'])
-                ->default('aktif')
-                ->change();
-        });
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            DB::statement('
+                ALTER TABLE peserta_magang
+                DROP CONSTRAINT IF EXISTS peserta_magang_status_peserta_check
+            ');
+            DB::statement("
+                ALTER TABLE peserta_magang
+                ADD CONSTRAINT peserta_magang_status_peserta_check
+                CHECK (status_peserta IN ('aktif', 'selesai', 'keluar', 'menunggu'))
+            ");
+        } else {
+            Schema::table('peserta_magang', function (Blueprint $table): void {
+                $table->enum('status_peserta', ['aktif', 'selesai', 'keluar', 'menunggu'])
+                    ->default('aktif')
+                    ->change();
+            });
+        }
 
         $unit = $this->createUnit();
         $peserta = collect(['menunggu', 'aktif', 'selesai', 'keluar'])
@@ -299,11 +311,23 @@ class PerpindahanUnitSchemaTest extends TestCase
 
     public function test_migration_status_izin_menjaga_nilai_lama_dan_menolak_rollback_lossy(): void
     {
-        Schema::table('pengajuan_izin', function (Blueprint $table): void {
-            $table->enum('status', ['pending', 'approved', 'rejected'])
-                ->default('pending')
-                ->change();
-        });
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            DB::statement('
+                ALTER TABLE pengajuan_izin
+                DROP CONSTRAINT IF EXISTS pengajuan_izin_status_check
+            ');
+            DB::statement("
+                ALTER TABLE pengajuan_izin
+                ADD CONSTRAINT pengajuan_izin_status_check
+                CHECK (status IN ('pending', 'approved', 'rejected'))
+            ");
+        } else {
+            Schema::table('pengajuan_izin', function (Blueprint $table): void {
+                $table->enum('status', ['pending', 'approved', 'rejected'])
+                    ->default('pending')
+                    ->change();
+            });
+        }
 
         $unit = $this->createUnit();
         $peserta = $this->createPeserta($unit);
@@ -322,9 +346,11 @@ class PerpindahanUnitSchemaTest extends TestCase
         $rollbackDitolak = false;
 
         try {
-            DB::table('pengajuan_izin')
-                ->where('id', $izinDibatalkan->id)
-                ->update(['status' => 'unknown']);
+            DB::transaction(function () use ($izinDibatalkan): void {
+                DB::table('pengajuan_izin')
+                    ->where('id', $izinDibatalkan->id)
+                    ->update(['status' => 'unknown']);
+            });
             $this->fail('Status izin yang tidak dikenal harus ditolak oleh constraint.');
         } catch (QueryException $exception) {
             if (DB::connection()->getDriverName() === 'pgsql') {

@@ -106,7 +106,7 @@ class PembimbingMonitoringTest extends TestCase
         $unitKerjaLain = $this->createUnitKerja('UNIT-02');
         $pembimbing = $this->createPembimbing($unitKerja, 'pembimbing-1');
         $peserta = $this->createPesertaMagang($unitKerja, 'peserta-1', 'Peserta Sendiri');
-        $pesertaLain = $this->createPesertaMagang($unitKerjaLain, 'peserta-2', 'Peserta Lain', 'pending');
+        $pesertaLain = $this->createPesertaMagang($unitKerjaLain, 'peserta-2', 'Peserta Lain', 'aktif');
 
         $logbookSendiri = $this->createLogbook($peserta, 'Logbook peserta bimbingan');
         $this->createLogbook($pesertaLain, 'Logbook peserta unit lain');

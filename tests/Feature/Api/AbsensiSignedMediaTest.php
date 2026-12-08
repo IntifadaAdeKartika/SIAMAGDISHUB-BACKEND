@@ -18,6 +18,7 @@ class AbsensiSignedMediaTest extends TestCase
 
     public function test_url_media_memakai_prefix_backend_api_dan_berlaku_enam_puluh_menit(): void
     {
+        $this->freezeTime();
         [$pembimbing, $absensi] = $this->buatFixture();
 
         $response = $this->actingAs($pembimbing->pengguna, 'sanctum')

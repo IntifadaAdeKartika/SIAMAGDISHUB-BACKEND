@@ -17,20 +17,44 @@ class ResetPasswordPesertaMagangTest extends TestCase
 
     public function test_reset_peserta_tidak_mengubah_akun_admin_pembimbing_atau_peserta_lain(): void
     {
-        $admin = $this->createPengguna('admin', 'admin', 'Administrator');
         $unitKerja = $this->createUnit();
 
         $penggunaPembimbing = $this->createPengguna('pembimbing', 'pembimbing', 'Pembimbing Lapangan');
         $this->createPembimbing($unitKerja, $penggunaPembimbing);
 
         $penggunaPeserta = $this->createPengguna('peserta_magang', 'peserta.target', 'Peserta Target');
-        $pesertaTarget = $this->createPeserta($unitKerja, $penggunaPeserta);
-
         $penggunaPesertaLain = $this->createPengguna('peserta_magang', 'peserta.lain', 'Peserta Lain');
         $pesertaLain = $this->createPeserta($unitKerja, $penggunaPesertaLain);
 
-        // ID peserta sengaja bertabrakan dengan ID pengguna admin untuk
-        // membuktikan endpoint memakai relasi, bukan mencocokkan angka ID.
+        // Buat ID peserta bertabrakan dengan ID pengguna admin secara deterministik
+        // untuk membuktikan endpoint memakai relasi, bukan mencocokkan angka ID.
+        $collidingId = max(
+            (int) DB::table('pengguna')->max('id'),
+            (int) DB::table('peserta_magang')->max('id'),
+        ) + 1;
+
+        $admin = Pengguna::forceCreate([
+            'id' => $collidingId,
+            'username' => 'admin',
+            'nama_lengkap' => 'Administrator',
+            'password' => 'password',
+            'role' => 'admin',
+            'status' => 'aktif',
+        ]);
+        $pesertaTarget = PesertaMagang::forceCreate([
+            'id' => $collidingId,
+            'id_pengguna' => $penggunaPeserta->id,
+            'id_unit_kerja' => $unitKerja->id,
+            'jenis_peserta' => 'siswa',
+            'prodi_jurusan' => 'Teknik Kendaraan',
+            'asal_sekolah_kampus' => 'SMK Contoh '.$penggunaPeserta->username,
+            'kelas_semester' => 'XII',
+            'status_peserta' => 'aktif',
+            'tanggal_mulai' => '2026-01-01',
+            'tanggal_selesai' => '2026-12-31',
+            'status_dokumen' => 'pending',
+        ]);
+
         $this->assertSame($admin->id, $pesertaTarget->id);
         $this->assertNotSame($pesertaTarget->id, $penggunaPeserta->id);
 

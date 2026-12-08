@@ -10,7 +10,9 @@ use App\Models\RiwayatUnitPeserta;
 use App\Models\UnitKerja;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class PenugasanPembimbingService
 {
@@ -240,33 +242,20 @@ class PenugasanPembimbingService
 
     public function applyDue(): int
     {
-        $assignmentIds = RiwayatPenugasanPembimbing::query()
-            ->where('status', 'scheduled')
-            ->whereDate('tanggal_mulai_tugas', '<=', $this->today())
-            ->orderBy('tanggal_mulai_tugas')
-            ->orderBy('id')
-            ->pluck('id');
+        return $this->applyDueWithReport()['applied'];
+    }
 
-        foreach ($assignmentIds as $assignmentId) {
-            $this->applyScheduled((int) $assignmentId);
-        }
-
-        return $assignmentIds->count();
+    /**
+     * @return array{applied: int, failed: int}
+     */
+    public function applyDueWithReport(): array
+    {
+        return $this->applyScheduledAssignments();
     }
 
     public function applyDueForUnit(int $unitId): void
     {
-        $assignmentIds = RiwayatPenugasanPembimbing::query()
-            ->where('id_unit_kerja', $unitId)
-            ->where('status', 'scheduled')
-            ->whereDate('tanggal_mulai_tugas', '<=', $this->today())
-            ->orderBy('tanggal_mulai_tugas')
-            ->orderBy('id')
-            ->pluck('id');
-
-        foreach ($assignmentIds as $assignmentId) {
-            $this->applyScheduled((int) $assignmentId);
-        }
+        $this->applyScheduledAssignments($unitId);
     }
 
     public function activeAssignmentForUnit(int $unitId): ?RiwayatPenugasanPembimbing
@@ -285,8 +274,10 @@ class PenugasanPembimbingService
             ->first();
     }
 
-    public function assignmentForDate(int $unitId, string $date): ?RiwayatPenugasanPembimbing
-    {
+    public function assignmentForDate(
+        int $unitId,
+        string $date
+    ): ?RiwayatPenugasanPembimbing {
         return RiwayatPenugasanPembimbing::query()
             ->with(['pembimbing.pengguna'])
             ->where('id_unit_kerja', $unitId)
@@ -299,21 +290,77 @@ class PenugasanPembimbingService
             ->first();
     }
 
-    private function applyScheduled(int $assignmentId): void
+    /**
+     * @return array{applied: int, failed: int}
+     */
+    private function applyScheduledAssignments(?int $unitId = null): array
     {
-        DB::transaction(function () use ($assignmentId): void {
+        $query = RiwayatPenugasanPembimbing::query()
+            ->where('status', 'scheduled')
+            ->whereDate('tanggal_mulai_tugas', '<=', $this->today());
+
+        if ($unitId !== null) {
+            $query->where('id_unit_kerja', $unitId);
+        }
+
+        $assignmentIds = $query
+            ->orderBy('tanggal_mulai_tugas')
+            ->orderBy('id')
+            ->pluck('id');
+
+        $appliedCount = 0;
+        $failedCount = 0;
+
+        foreach ($assignmentIds as $assignmentId) {
+            try {
+                if ($this->applyScheduled((int) $assignmentId)) {
+                    $appliedCount++;
+                }
+            } catch (Throwable $exception) {
+                $failedCount++;
+
+                Log::error(
+                    'Gagal menerapkan jadwal penugasan pembimbing.',
+                    [
+                        'riwayat_penugasan_pembimbing_id' => (int) $assignmentId,
+                        'exception' => $exception,
+                    ]
+                );
+            }
+        }
+
+        return [
+            'applied' => $appliedCount,
+            'failed' => $failedCount,
+        ];
+    }
+
+    private function applyScheduled(int $assignmentId): bool
+    {
+        return DB::transaction(function () use ($assignmentId): bool {
             $unitId = RiwayatPenugasanPembimbing::query()
                 ->whereKey($assignmentId)
                 ->value('id_unit_kerja');
-            $unit = UnitKerja::query()->whereKey($unitId)->lockForUpdate()->firstOrFail();
+
+            if ($unitId === null) {
+                return false;
+            }
+
+            $unit = UnitKerja::query()
+                ->whereKey($unitId)
+                ->lockForUpdate()
+                ->firstOrFail();
 
             $assignment = RiwayatPenugasanPembimbing::query()
                 ->whereKey($assignmentId)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($assignment->status !== 'scheduled' || $assignment->tanggal_mulai_tugas->toDateString() > $this->today()) {
-                return;
+            if (
+                $assignment->status !== 'scheduled'
+                || $assignment->tanggal_mulai_tugas->toDateString() > $this->today()
+            ) {
+                return false;
             }
 
             $pembimbingBaru = Pembimbing::query()
@@ -321,6 +368,7 @@ class PenugasanPembimbingService
                 ->whereKey($assignment->id_pembimbing)
                 ->lockForUpdate()
                 ->firstOrFail();
+
             $penugasanLama = $assignment->penggantiDari()
                 ->lockForUpdate()
                 ->first();
@@ -335,24 +383,34 @@ class PenugasanPembimbingService
             }
 
             if ($penugasanLama === null) {
-                if ($assignment->menggantikan_id !== null || $unit->id_pembimbing !== null) {
+                if (
+                    $assignment->menggantikan_id !== null
+                    || $unit->id_pembimbing !== null
+                ) {
                     throw ValidationException::withMessages([
                         'penugasan' => 'Penugasan Pembimbing asal sudah berubah; jadwal tidak dapat diterapkan.',
                     ]);
                 }
 
-                $this->activateAssignment($assignment, $unit, $pembimbingBaru);
+                $this->activateAssignment(
+                    $assignment,
+                    $unit,
+                    $pembimbingBaru
+                );
+
                 $assignment->update([
                     'status' => 'active',
                     'diaktifkan_pada' => now(),
                 ]);
+
                 ActivityLogger::logSystem(
                     'PENUGASAN_PEMBIMBING_DITERAPKAN',
                     "Penugasan Pembimbing pada {$unit->nama_unit} mulai berlaku.",
                 );
+
                 $this->notifyInitialAssignment($assignment);
 
-                return;
+                return true;
             }
 
             if ($unit->id_pembimbing !== $penugasanLama->id_pembimbing) {
@@ -361,15 +419,24 @@ class PenugasanPembimbingService
                 ]);
             }
 
-            $this->applyReplacement($assignment, $penugasanLama, $unit, $pembimbingBaru);
+            $this->applyReplacement(
+                $assignment,
+                $penugasanLama,
+                $unit,
+                $pembimbingBaru
+            );
 
             ActivityLogger::logSystem(
                 'PENGGANTIAN_PEMBIMBING_DITERAPKAN',
                 "Pergantian Pembimbing pada {$unit->nama_unit} mulai berlaku.",
             );
+
             $this->notifyReplacement($assignment, $penugasanLama);
-        });
+
+            return true;
+        }, attempts: 3);
     }
+
 
     private function applyReplacement(
         RiwayatPenugasanPembimbing $assignment,

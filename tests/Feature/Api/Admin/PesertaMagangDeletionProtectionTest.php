@@ -55,7 +55,9 @@ class PesertaMagangDeletionProtectionTest extends TestCase
         $riwayat = $this->createRiwayat($peserta, $unitAsal, $unitTujuan);
 
         try {
-            DB::table('peserta_magang')->where('id', $peserta->id)->delete();
+            DB::transaction(function () use ($peserta): void {
+                DB::table('peserta_magang')->where('id', $peserta->id)->delete();
+            });
             $this->fail('Foreign key harus menolak penghapusan peserta yang memiliki riwayat.');
         } catch (QueryException $exception) {
             $this->assertStringContainsString('FOREIGN KEY', strtoupper($exception->getMessage()));
