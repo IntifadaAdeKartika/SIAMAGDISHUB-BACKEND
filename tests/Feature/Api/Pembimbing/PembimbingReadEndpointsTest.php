@@ -87,14 +87,33 @@ class PembimbingReadEndpointsTest extends TestCase
         Storage::fake('public');
         config(['siamag.storage_disk' => 'public']);
         $this->travelTo('2026-11-16 12:00:00');
+
         $unitAsal = $this->createUnit('UNIT-DOCUMENT-DUE-SOURCE');
         $unitTujuan = $this->createUnit('UNIT-DOCUMENT-DUE-TARGET');
-        $pembimbingAsal = $this->createPembimbing($unitAsal, 'pembimbing-document-due-source');
-        $pembimbingTujuan = $this->createPembimbing($unitTujuan, 'pembimbing-document-due-target');
+
+        $pembimbingAsal = $this->createPembimbing(
+            $unitAsal,
+            'pembimbing-document-due-source'
+        );
+        $pembimbingTujuan = $this->createPembimbing(
+            $unitTujuan,
+            'pembimbing-document-due-target'
+        );
+
         $peserta = $this->createParticipant($unitAsal, 'peserta-document-due', [
             'file_surat_permohonan' => 'dokumen/due-permohonan.pdf',
+            'file_surat_balasan' => 'dokumen/due-balasan.pdf',
         ]);
-        Storage::disk('public')->put('dokumen/due-permohonan.pdf', 'surat permohonan');
+
+        Storage::disk('public')->put(
+            'dokumen/due-permohonan.pdf',
+            'surat permohonan'
+        );
+        Storage::disk('public')->put(
+            'dokumen/due-balasan.pdf',
+            'surat balasan'
+        );
+
         $admin = Pengguna::create([
             'username' => 'admin-document-due',
             'nama_lengkap' => 'Admin Document Due',
@@ -112,15 +131,42 @@ class PembimbingReadEndpointsTest extends TestCase
             ->assertCreated();
 
         $this->travelTo('2026-11-16 17:00:00');
+
+        // Pembimbing asal tidak boleh mengakses kedua dokumen.
         $this->actingAs($pembimbingAsal->pengguna, 'sanctum')
             ->get("/backend-api/download-surat-permohonan/{$peserta->id}")
             ->assertNotFound();
 
+        $this->get("/backend-api/download-surat-balasan/{$peserta->id}")
+            ->assertNotFound();
+
+        // Pembimbing asal juga tidak boleh mengunggah atau mengganti surat balasan.
+        $this->post("/backend-api/upload-surat-balasan/{$peserta->id}", [
+            'file_surat_balasan' => UploadedFile::fake()->createWithContent(
+                'surat-balasan-salah.pdf',
+                "%PDF-1.4\nPercobaan pembimbing asal\n",
+            ),
+        ], ['Accept' => 'application/json'])
+            ->assertNotFound();
+
+        // File surat balasan tetap tidak berubah.
+        $this->assertDatabaseHas('peserta_magang', [
+            'id' => $peserta->id,
+            'file_surat_balasan' => 'dokumen/due-balasan.pdf',
+        ]);
+
+        // Pembimbing tujuan berhak mengakses kedua dokumen.
         $this->actingAs($pembimbingTujuan->pengguna, 'sanctum')
             ->get("/backend-api/download-surat-permohonan/{$peserta->id}")
             ->assertOk();
 
-        $this->assertSame($unitTujuan->id, $peserta->fresh()->id_unit_kerja);
+        $this->get("/backend-api/download-surat-balasan/{$peserta->id}")
+            ->assertOk();
+
+        $this->assertSame(
+            $unitTujuan->id,
+            $peserta->fresh()->id_unit_kerja
+        );
     }
 
     public function test_pembimbing_can_list_all_units_for_monitoring_filter(): void
@@ -455,6 +501,7 @@ class PembimbingReadEndpointsTest extends TestCase
             ->get("/backend-api/download-surat-permohonan/{$participant->id}")
             ->assertOk();
 
+        // Unggahan pertama.
         $this->post("/backend-api/upload-surat-balasan/{$participant->id}", [
             'file_surat_balasan' => UploadedFile::fake()->createWithContent(
                 'surat-balasan.pdf',
@@ -468,7 +515,27 @@ class PembimbingReadEndpointsTest extends TestCase
             'id' => $participant->id,
             'status_dokumen' => 'lengkap',
         ]);
-        Storage::disk('public')->assertExists($participant->fresh()->file_surat_balasan);
+
+        // Simpan path file pertama.
+        $fileLama = $participant->fresh()->file_surat_balasan;
+        Storage::disk('public')->assertExists($fileLama);
+
+        // Unggah ulang meskipun status dokumen sudah lengkap.
+        $this->post("/backend-api/upload-surat-balasan/{$participant->id}", [
+            'file_surat_balasan' => UploadedFile::fake()->createWithContent(
+                'surat-balasan-revisi.pdf',
+                "%PDF-1.4\nSurat balasan revisi\n",
+            ),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.status_dokumen', 'lengkap');
+
+        // Pastikan database menunjuk ke file baru.
+        $fileBaru = $participant->fresh()->file_surat_balasan;
+
+        $this->assertNotSame($fileLama, $fileBaru);
+        Storage::disk('public')->assertMissing($fileLama);
+        Storage::disk('public')->assertExists($fileBaru);
     }
 
     public function test_new_endpoints_return_401_without_authentication_and_403_for_participants(): void

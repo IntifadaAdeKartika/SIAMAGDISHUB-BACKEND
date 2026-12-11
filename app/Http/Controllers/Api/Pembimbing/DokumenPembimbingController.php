@@ -11,6 +11,7 @@ use App\Services\PembimbingUnitAccessService;
 use App\Services\PerpindahanUnitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DokumenPembimbingController extends Controller
@@ -42,34 +43,66 @@ class DokumenPembimbingController extends Controller
     }
 
     /**
-     * Mengunggah (atau mengunggah ulang) surat balasan dari Dishub ke sistem milik peserta.
-     * OTOMATIS mengubah status_dokumen menjadi 'lengkap'.
+     * Mengunggah atau mengganti surat balasan dari Dishub.
+     * Status dokumen otomatis menjadi lengkap.
+     * File lama baru dihapus setelah file baru dan perubahan database berhasil.
      */
-    public function uploadSuratBalasan(UploadSuratBalasanRequest $request, int $id_peserta_magang): JsonResponse
-    {
+    public function uploadSuratBalasan(
+        UploadSuratBalasanRequest $request,
+        int $id_peserta_magang
+    ): JsonResponse {
         $peserta = $this->findPesertaBimbingan($request, $id_peserta_magang);
 
-        // Hapus file lama jika re-upload
-        if ($peserta->file_surat_balasan) {
-            $this->fileService->delete($peserta->file_surat_balasan);
+        $fileLama = $peserta->file_surat_balasan;
+        $isReplacement = filled($fileLama);
+
+        // Simpan file baru terlebih dahulu agar file lama tetap aman.
+        $pathBaru = $this->fileService->upload(
+            $request->file('file_surat_balasan'),
+            'dokumen/surat_balasan'
+        );
+
+        try {
+            DB::transaction(function () use (
+                $peserta,
+                $pathBaru,
+                $isReplacement
+            ): void {
+                $peserta->forceFill([
+                    'file_surat_balasan' => $pathBaru,
+                    'status_dokumen' => 'lengkap',
+                ])->saveOrFail();
+
+                ActivityLogger::log(
+                    $isReplacement ? 'GANTI_SURAT_BALASAN' : 'UPLOAD_SURAT_BALASAN',
+                    $isReplacement
+                        ? "Pembimbing mengganti surat balasan peserta ID {$peserta->id}."
+                        : "Pembimbing mengunggah surat balasan peserta ID {$peserta->id}."
+                );
+            });
+        } catch (\Throwable $exception) {
+            // Jika database atau pencatatan aktivitas gagal,
+            // bersihkan file baru dan pertahankan file lama.
+            $this->fileService->delete($pathBaru);
+
+            throw $exception;
         }
 
-        $path = $this->fileService->upload($request->file('file_surat_balasan'), 'dokumen/surat_balasan');
+        // File lama dihapus hanya setelah transaksi berhasil.
+        if ($isReplacement && $fileLama !== $pathBaru) {
+            $this->fileService->delete($fileLama);
+        }
 
-        // ATURAN OTORISASI: Otomatis set status_dokumen = 'lengkap'
-        $peserta->update([
-            'file_surat_balasan' => $path,
-            'status_dokumen' => 'lengkap',
-        ]);
-
-        ActivityLogger::log('UPLOAD_SURAT_BALASAN', "Pembimbing mengunggah surat balasan untuk peserta: {$peserta->id}");
+        $peserta->refresh();
 
         return response()->json([
             'success' => true,
-            'message' => 'Surat balasan berhasil diunggah. Status dokumen peserta otomatis diperbarui menjadi "lengkap".',
+            'message' => $isReplacement
+                ? 'Surat balasan berhasil diganti.'
+                : 'Surat balasan berhasil diunggah.',
             'data' => [
                 'id_peserta_magang' => $peserta->id,
-                'file_surat_balasan_url' => $this->fileService->url($path),
+                'file_surat_balasan_url' => $this->fileService->url($pathBaru),
                 'status_dokumen' => $peserta->status_dokumen,
             ],
         ]);
